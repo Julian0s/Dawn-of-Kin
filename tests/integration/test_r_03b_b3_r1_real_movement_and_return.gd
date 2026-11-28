@@ -98,13 +98,16 @@ func test_real_command_controller_move_arrival_d05_wait_and_automatic_same_task_
 	var orig_group_id: int = task.group_id
 	var orig_auth := task.tree_cut_authorization
 	var first_order: UnitOrder = task.assigned_order
+	var first_rev: int = leader_a.get_order_revision()
 	assert_not_null(orig_auth)
 	assert_not_null(first_order)
+	assert_eq(task.assigned_order_revision, first_rev, "Fase 1: task revision coherent with unit")
 
-	# Wait for real cut progress to begin before interrupting.
+	# Wait for real cut progress to begin before interrupting and prove effective reservation possession (OBS01).
 	Engine.time_scale = 3.0
-	assert_true(await _until(func() -> bool: return tree.get_tree_cut_progress_sec() > 0.0, 900), "Fase 1: tree chopping started")
+	assert_true(await _until(func() -> bool: return tree.is_worker_reserved(leader_a) and tree.get_tree_cut_progress_sec() > 0.0, 900), "Fase 1: tree chopping started with effective reservation")
 	Engine.time_scale = 1.0
+	assert_true(tree.is_worker_reserved(leader_a), "Fase 1 (OBS01): LeaderA holds effective reservation on wood_tree_01")
 	var snap_wood_0 := Audit.capture(get_tree(), world, region_id, &"wood", inv)
 	assert_true(bool(snap_wood_0.get("ok", false)))
 
@@ -124,6 +127,7 @@ func test_real_command_controller_move_arrival_d05_wait_and_automatic_same_task_
 	assert_false(move_ord.is_finished(), "Fase 2: MoveOrder MUST NOT finish synchronously at origin")
 	assert_eq(leader_a.get_control_mode(), UnitControlState.ControlMode.PERSONAL_ACTIVE, "Fase 2: PERSONAL_ACTIVE")
 	assert_eq(first_order.get_interruption_cause(), UnitOrder.InterruptionCause.PERSONAL_MOVE, "Fase 2: old gather interrupted by PERSONAL_MOVE")
+	assert_false(tree.is_worker_reserved(leader_a), "Fase 2 (OBS01): prior reservation effectively released upon interruption")
 	assert_false(leader_a.is_personal_wait_timer_active(), "Fase 2: D-05 timer MUST NOT start upon issuing command")
 	assert_false(task.excluded_unit_ids.has(leader_a.get_instance_id()), "Fase 2: zero permanent exclusion on MoveOrder")
 
@@ -132,6 +136,7 @@ func test_real_command_controller_move_arrival_d05_wait_and_automatic_same_task_
 	# ------------------------------------------------------------------
 	var saw_wait_during_move: bool = false
 	var saw_reassigned_during_move: bool = false
+	var saw_reserved_during_move: bool = false
 	var arrived: bool = false
 	var step_frames: int = 0
 	var wait_started_on_arrival: bool = false
@@ -145,6 +150,8 @@ func test_real_command_controller_move_arrival_d05_wait_and_automatic_same_task_
 				saw_wait_during_move = true
 			if task.assigned_unit != null:
 				saw_reassigned_during_move = true
+			if tree.is_worker_reserved(leader_a):
+				saw_reserved_during_move = true
 		else:
 			arrived = true
 			wait_started_on_arrival = (leader_a.get_control_mode() == UnitControlState.ControlMode.PERSONAL_POST_MOVE_WAIT)
@@ -153,12 +160,13 @@ func test_real_command_controller_move_arrival_d05_wait_and_automatic_same_task_
 	assert_true(arrived, "Fase 3: real MoveOrder finished within navigation timeout")
 	assert_false(saw_wait_during_move, "Fase 3/4: D-05 wait NEVER started before arrival")
 	assert_false(saw_reassigned_during_move, "Fase 3: zero premature community order while moving")
+	assert_false(saw_reserved_during_move, "Fase 3 (OBS01): zero premature reservation during personal move")
 	assert_true(move_ord.is_succeeded(), "Fase 3: MoveOrder SUCCEEDED")
 	var pos_at_arrival: Vector3 = leader_a.global_position
 	var traveled_dist: float = Vector2(pos_at_command.x, pos_at_command.z).distance_to(Vector2(pos_at_arrival.x, pos_at_arrival.z))
 	var remaining_to_dest: float = Vector2(pos_at_arrival.x, pos_at_arrival.z).distance_to(Vector2(nav_dest.x, nav_dest.z))
-	assert_gt(traveled_dist, 2.0, "Fase 3: real physical displacement occurred (dist=%.2f m)" % traveled_dist)
-	assert_lt(remaining_to_dest, 0.85, "Fase 3: arrived within navigation tolerance (err=%.2f m)" % remaining_to_dest)
+	assert_gt(traveled_dist, 2.5, "Fase 3: real physical displacement occurred (> 2.5 m, dist=%.2f m)" % traveled_dist)
+	assert_lt(remaining_to_dest, 0.85, "Fase 3: arrived within navigation tolerance (< 0.85 m, err=%.2f m)" % remaining_to_dest)
 
 	# ------------------------------------------------------------------
 	# FASE 4 — Espera D-05 iniciada estritamente pós-chegada
@@ -166,10 +174,11 @@ func test_real_command_controller_move_arrival_d05_wait_and_automatic_same_task_
 	assert_true(wait_started_on_arrival, "Fase 4: transitioned to PERSONAL_POST_MOVE_WAIT upon arrival")
 	assert_null(leader_a.get_current_order(), "Fase 4: current order is null during wait")
 	assert_eq(leader_a.get_state(), Unit.State.IDLE, "Fase 4: unit state IDLE during wait")
+	assert_false(tree.is_worker_reserved(leader_a), "Fase 4 (OBS01): zero premature reservation during D-05 wait")
 	assert_true(leader_a.is_personal_wait_timer_active(), "Fase 4: native D-05 Timer active")
 	assert_gt(leader_a.get_personal_wait_time_left(), 0.15, "Fase 4: D-05 timer running with remaining time")
 	assert_gt(leader_a.get_personal_wait_token_id(), 0, "Fase 4: valid wait token")
-	assert_gt(leader_a.get_order_revision(), 0, "Fase 4: monotonic revision active")
+	assert_gt(leader_a.get_order_revision(), first_rev, "Fase 4: monotonic revision advanced")
 	assert_eq(task.state, WorkTask.State.PENDING_WORKERS, "Fase 4: previous wood task still authorized (PENDING_WORKERS)")
 	assert_eq(task.task_id, orig_task_id)
 	assert_eq(task.group_id, orig_group_id)
@@ -177,6 +186,7 @@ func test_real_command_controller_move_arrival_d05_wait_and_automatic_same_task_
 	assert_false(task.excluded_unit_ids.has(leader_a.get_instance_id()))
 	disp._flush_dispatch()
 	assert_null(task.assigned_unit, "Fase 4: no premature community assignment while D-05 active")
+	assert_false(tree.is_worker_reserved(leader_a), "Fase 4 (OBS01): still unreserved after flush during D-05 wait")
 
 	# ------------------------------------------------------------------
 	# FASE 5 — Expiração legítima natural do Timer D-05 e despacho orientado a eventos
@@ -190,30 +200,51 @@ func test_real_command_controller_move_arrival_d05_wait_and_automatic_same_task_
 	assert_eq(task.group_id, orig_group_id, "Fase 5: same group_id returned")
 	assert_eq(task.tree_cut_authorization, orig_auth, "Fase 5: same CutAuthorization preserved")
 	assert_ne(task.assigned_order, first_order, "Fase 5: new GatherResourceOrder dispatched naturally")
+	assert_eq(leader_a.get_current_order(), task.assigned_order, "Fase 5: unit current order matches task.assigned_order")
+	assert_eq(task.assigned_order_revision, leader_a.get_order_revision(), "Fase 5: task revision coherent with unit revision")
+	assert_gt(leader_a.get_order_revision(), first_rev, "Fase 5: revision strictly monotonic")
 
 	# ------------------------------------------------------------------
-	# FASE 6 — Retomada efetiva física (aproximação, vaga, corte contínuo e conservação)
+	# FASE 6 — Retomada efetiva física (posse real da reserva, aproximação, corte contínuo e conservação)
 	# ------------------------------------------------------------------
 	var resumed_order: GatherResourceOrder = task.assigned_order
+	var resumed_rev: int = leader_a.get_order_revision()
+	var stage_at_resume_start: ResourceSource.TreeHarvestStage = tree.get_tree_harvest_stage()
 	var cut_at_resume_start: float = tree.get_tree_cut_progress_sec()
+	var carry_at_resume_start: int = leader_a.get_carry_load().get_amount(&"wood")
+	var working_reach_limit: float = tree.get_interaction_radius() + 0.05
 	Engine.time_scale = 3.0
 	assert_true(await _until(func() -> bool:
 		var flat_dist: float = Vector2(leader_a.global_position.x - tree.global_position.x, leader_a.global_position.z - tree.global_position.z).length()
+		var work_resumed: bool = (
+			tree.get_tree_cut_progress_sec() > cut_at_resume_start + 0.05
+			if stage_at_resume_start < ResourceSource.TreeHarvestStage.FELLING
+			else leader_a.get_carry_load().get_amount(&"wood") > carry_at_resume_start
+		)
 		return (
 			resumed_order.is_active()
-			and tree.has_worker_slot(leader_a)
-			and flat_dist <= tree.get_interaction_radius() + 0.10
-			and (
-				tree.get_tree_cut_progress_sec() > cut_at_resume_start + 0.05
-				or tree.get_tree_harvest_stage() >= ResourceSource.TreeHarvestStage.FELLING
-				or leader_a.get_carry_load().get_amount(&"wood") > 0
-			)
+			and leader_a.get_current_order() == resumed_order
+			and task.assigned_order == resumed_order
+			and task.assigned_order_revision == resumed_rev
+			and tree.is_worker_reserved(leader_a)
+			and flat_dist <= working_reach_limit
+			and work_resumed
 		)
-	, 1800), "Fase 6: LeaderA physically approached tree, acquired slot, and resumed wood cutting/gathering")
+	, 1800), "Fase 6 (OBS01): LeaderA physically approached tree, holds effective reservation, and resumed wood cutting/extraction")
 	Engine.time_scale = 1.0
 
 	var dist_to_tree_after_resume: float = Vector2(leader_a.global_position.x, leader_a.global_position.z).distance_to(Vector2(tree.global_position.x, tree.global_position.z))
-	assert_lt(dist_to_tree_after_resume, 3.0, "Fase 6: LeaderA walked back near wood_tree_01 (dist=%.2f m)" % dist_to_tree_after_resume)
+	assert_true(tree.is_worker_reserved(leader_a), "Fase 6 (OBS01): effective reservation strictly held by LeaderA")
+	assert_eq(leader_a.get_current_order(), resumed_order, "Fase 6: resumed GatherResourceOrder still active owner")
+	assert_eq(task.assigned_order_revision, leader_a.get_order_revision(), "Fase 6: order revision remains coherent")
+	assert_true(dist_to_tree_after_resume <= working_reach_limit, "Fase 6: LeaderA within working interaction reach (dist=%.2f m <= %.2f m)" % [dist_to_tree_after_resume, working_reach_limit])
+	if stage_at_resume_start < ResourceSource.TreeHarvestStage.FELLING:
+		assert_gt(tree.get_tree_cut_progress_sec(), cut_at_resume_start + 0.05, "Fase 6 (OBS01): cut progress genuinely advanced after return")
+	else:
+		assert_gt(leader_a.get_carry_load().get_amount(&"wood"), carry_at_resume_start, "Fase 6 (OBS01): wood extraction genuinely advanced after return")
+	assert_eq(task.task_id, orig_task_id, "Fase 6: task_id continuity")
+	assert_eq(task.group_id, orig_group_id, "Fase 6: group_id continuity")
+	assert_eq(task.tree_cut_authorization, orig_auth, "Fase 6: CutAuthorization continuity")
 
 	# Verify clean cancellation & D0-A04 regional conservation
 	var snap_wood_1 := Audit.capture(get_tree(), world, region_id, &"wood", inv)

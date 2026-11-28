@@ -553,7 +553,7 @@ func test_b3_a02_d03_04_source_depletes_during_wait_no_return_and_conservation()
 	var region_id: StringName = ctx["region_id"] as StringName
 	var bush: ResourceSource = _find_source(main, &"food_bush_01")
 
-	# Configure bush with 2 food units and ultra-fast cycle so LeaderB depletes it cleanly during LeaderA's 0.35s wait!
+	# Configure bush with 2 food units and ultra-fast cycle so LeaderB depletes it cleanly during LeaderA's 4.0 s wait!
 	bush.configure(bush.source_id, bush.get_definition(), 2, 2, 1)
 	bush.set_gather_cycle_timings(0.02, 0.0)
 	var snap_food_0 := Audit.capture(get_tree(), world, region_id, &"food", inv)
@@ -567,7 +567,7 @@ func test_b3_a02_d03_04_source_depletes_during_wait_no_return_and_conservation()
 	disp._flush_dispatch()
 	assert_eq(task.assigned_unit, leader_a)
 
-	# Interrupt LeaderA -> enters 0.35s D-05 wait!
+	# Interrupt LeaderA -> enters 4.0 s D-05 wait (accelerated via Engine.time_scale = 3.0 below)!
 	assert_true(leader_a.issue_personal_order(MoveOrder.new(leader_a.global_position)))
 	assert_eq(leader_a.get_control_mode(), UnitControlState.ControlMode.PERSONAL_POST_MOVE_WAIT)
 
