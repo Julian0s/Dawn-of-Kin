@@ -34,6 +34,7 @@ var assigned_unit: Unit = null
 var assigned_order: GatherResourceOrder = null
 var assigned_order_revision: int = -1
 var tree_cut_authorization: GatherResourceOrder.CutAuthorization
+var authorization_epoch: int = 1
 var last_reason: String = ""
 var excluded_unit_ids: Dictionary = {}
 

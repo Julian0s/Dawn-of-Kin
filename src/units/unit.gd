@@ -362,6 +362,10 @@ func has_pending_control_transition() -> bool:
 	return _pending_transition_seq != 0
 
 
+func is_cancelling_order(order: UnitOrder) -> bool:
+	return order != null and _cancelling_order == order
+
+
 func is_personal_post_move_wait() -> bool:
 	return _control_state.is_personal_post_move_wait()
 

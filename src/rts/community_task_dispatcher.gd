@@ -399,12 +399,15 @@ func _on_board_task_updated(task: WorkTask) -> void:
 		if task.is_blocked_reauthorization():
 			_purge_pending_classifications_for_task(task)
 			return
-		# Purge stale pending correlations if CutAuthorization changed (e.g., reauthorization).
+		# Purge stale pending correlations if generation epoch or CutAuthorization changed (wood/stone/food).
 		if not _pending_interruption_classifications.is_empty():
 			var stale_keys: Array = []
 			for oid_key: Variant in _pending_interruption_classifications.keys():
 				var rec: Dictionary = _pending_interruption_classifications[oid_key] as Dictionary
-				if rec.get("task") == task and rec.get("authorization") != task.tree_cut_authorization:
+				if rec.get("task") == task and (
+					int(rec.get("task_auth_epoch", -1)) != task.authorization_epoch
+					or rec.get("authorization") != task.tree_cut_authorization
+				):
 					stale_keys.append(oid_key)
 			for oid_key: Variant in stale_keys:
 				_pending_interruption_classifications.erase(oid_key)
@@ -435,7 +438,65 @@ func _on_unit_control_mode_changed(
 	_uid: int
 ) -> void:
 	if new_mode == UnitControlState.ControlMode.COMMUNITY_FREE:
+		_resolve_committed_pending_classifications()
 		request_dispatch()
+
+
+func _is_pending_record_valid_for_task(rec: Dictionary, task: WorkTask) -> bool:
+	if _is_tearing_down or task == null or not task.is_active() or task.is_blocked_reauthorization():
+		return false
+	if int(rec.get("config_epoch", -1)) != _config_epoch:
+		return false
+	var rec_board: CommunityWorkBoard = rec.get("board") as CommunityWorkBoard
+	if rec_board == null or rec_board != _board or not is_instance_valid(_board):
+		return false
+	if task.authorization_epoch != int(rec.get("task_auth_epoch", -1)):
+		return false
+	if task.tree_cut_authorization != rec.get("authorization"):
+		return false
+	return true
+
+
+func _has_pending_classification_for_task(task: WorkTask) -> bool:
+	if _pending_interruption_classifications.is_empty() or task == null:
+		return false
+	for rec_var: Variant in _pending_interruption_classifications.values():
+		var rec: Dictionary = rec_var as Dictionary
+		if rec.get("task") == task and _is_pending_record_valid_for_task(rec, task):
+			return true
+	return false
+
+
+func _has_pending_classification_for_task_unit(task: WorkTask, uid: int) -> bool:
+	if _pending_interruption_classifications.is_empty() or task == null:
+		return false
+	for rec_var: Variant in _pending_interruption_classifications.values():
+		var rec: Dictionary = rec_var as Dictionary
+		if int(rec.get("uid", -1)) == uid and rec.get("task") == task and _is_pending_record_valid_for_task(rec, task):
+			return true
+	return false
+
+
+func _resolve_committed_pending_classifications() -> void:
+	if _pending_interruption_classifications.is_empty():
+		return
+	var keys: Array = _pending_interruption_classifications.keys()
+	for oid_key: Variant in keys:
+		if not _pending_interruption_classifications.has(oid_key):
+			continue
+		var rec: Dictionary = _pending_interruption_classifications[oid_key] as Dictionary
+		var order_ref: WeakRef = rec.get("order_ref") as WeakRef
+		var order: UnitOrder = (order_ref.get_ref() as UnitOrder) if order_ref != null else null
+		if order == null or not is_instance_valid(order):
+			_pending_interruption_classifications.erase(oid_key)
+			continue
+		var rec_task: WorkTask = rec.get("task") as WorkTask
+		if not _is_pending_record_valid_for_task(rec, rec_task):
+			_pending_interruption_classifications.erase(oid_key)
+			continue
+		var committed_cause: UnitOrder.InterruptionCause = order.get_interruption_cause()
+		if committed_cause != UnitOrder.InterruptionCause.NONE:
+			_on_unit_order_interruption_cause_committed(order, committed_cause, int(rec.get("uid", -1)))
 
 
 func _on_unit_order_finished(finished_order: UnitOrder, uid: int) -> void:
@@ -464,15 +525,8 @@ func _on_unit_order_interruption_cause_committed(
 		return
 	if int(rec.get("uid", -1)) != uid:
 		return
-	if int(rec.get("config_epoch", -1)) != _config_epoch:
-		return
-	var rec_board: CommunityWorkBoard = rec.get("board") as CommunityWorkBoard
-	if rec_board == null or rec_board != _board or not is_instance_valid(_board):
-		return
 	var task: WorkTask = rec.get("task") as WorkTask
-	if task == null or not task.is_active() or task.is_blocked_reauthorization():
-		return
-	if task.tree_cut_authorization != rec.get("authorization"):
+	if not _is_pending_record_valid_for_task(rec, task):
 		return
 	if task.assigned_order == order:
 		return
@@ -520,6 +574,7 @@ func _handle_assigned_order_finished(task: WorkTask, finished_order: UnitOrder, 
 	var oid: int = finished_order.get_instance_id()
 	_pending_interruption_classifications.erase(oid)
 	var auth_snapshot: GatherResourceOrder.CutAuthorization = task.tree_cut_authorization
+	var auth_epoch_snapshot: int = task.authorization_epoch
 	task.clear_assignment()
 
 	if finished_order.is_succeeded():
@@ -554,6 +609,7 @@ func _handle_assigned_order_finished(task: WorkTask, finished_order: UnitOrder, 
 				"board": _board,
 				"config_epoch": _config_epoch,
 				"authorization": auth_snapshot,
+				"task_auth_epoch": auth_epoch_snapshot,
 				"failure_reason": finished_order.failure_reason,
 			}
 		_board.notify_task_updated(task)
@@ -598,6 +654,7 @@ func _flush_dispatch() -> void:
 
 	_dispatching = true
 	dispatch_batch_started.emit()
+	_resolve_committed_pending_classifications()
 
 	# Pass 1: validate active tasks (preserve valid running tasks, never silently unblock BLOCKED_REAUTHORIZATION, close unusable sources).
 	var pending_tasks: Array[WorkTask] = []
@@ -613,18 +670,40 @@ func _flush_dispatch() -> void:
 			continue
 		if task.assigned_unit != null:
 			var u: Unit = task.assigned_unit
+			var assigned_ord: GatherResourceOrder = task.assigned_order
 			var order_still_valid: bool = (
 				is_instance_valid(u)
 				and u.is_inside_tree()
-				and task.assigned_order != null
-				and task.assigned_order.is_active()
-				and u.get_current_order() == task.assigned_order
+				and assigned_ord != null
+				and assigned_ord.is_active()
+				and u.get_current_order() == assigned_ord
 				and u.get_order_revision() == task.assigned_order_revision
 			)
 			if order_still_valid:
 				continue
-			task.clear_assignment()
-			task.state = WorkTask.State.PENDING_WORKERS
+			# B3-A01: If the owning Unit is actively inside Stage 2 cancelling this exact order
+			# (e.g. worker_slot_released fired before super.cancel() / order_finished()), keep the
+			# assignment intact until cancel() completes so order_finished correlation is never lost
+			# and a Stage 2A refusal cannot leave two workers assigned simultaneously.
+			if (
+				is_instance_valid(u)
+				and u.is_inside_tree()
+				and assigned_ord != null
+				and not assigned_ord.is_finished()
+				and u.is_cancelling_order(assigned_ord)
+			):
+				continue
+			# If assigned_ord already finished before order_finished reached Dispatcher, reconcile it
+			# through _handle_assigned_order_finished() instead of wiping the pending correlation.
+			if assigned_ord != null and assigned_ord.is_finished() and is_instance_valid(u):
+				_handle_assigned_order_finished(task, assigned_ord, u.get_instance_id())
+				if _is_tearing_down or _config_epoch != flush_epoch or _board != flush_board or not is_instance_valid(flush_board):
+					break
+				if not task.is_active() or task.is_blocked_reauthorization() or task.assigned_unit != null:
+					continue
+			else:
+				task.clear_assignment()
+				task.state = WorkTask.State.PENDING_WORKERS
 		if not task.is_source_usable():
 			var unusable_reason: String = "source_depleted" if (task.is_source_valid() and task.source.is_depleted()) else "invalid_source"
 			flush_board.close_task(task, WorkTask.State.FAILED, unusable_reason)
@@ -1058,7 +1137,7 @@ func _evaluate_unassigned_task(task: WorkTask) -> void:
 		_mark_task_waiting(task, "no_workers", "Aguardando trabalhador disponível.")
 		return
 
-	var has_temporary_wait: bool = false
+	var has_temporary_wait: bool = _has_pending_classification_for_task(task)
 	var any_unreachable: bool = false
 	var excluded_count: int = 0
 	var first_reason: String = ""
@@ -1068,7 +1147,7 @@ func _evaluate_unassigned_task(task: WorkTask) -> void:
 		if not pre_reason.is_empty():
 			if pre_reason == "manually_overridden":
 				excluded_count += 1
-			elif pre_reason in ["busy", "not_idle", "personal_control_active", "transaction_locked", "no_worker_slot", "reserved_or_recovery_cargo"]:
+			elif pre_reason in ["busy", "not_idle", "personal_control_active", "pending_interruption_classification", "transaction_locked", "no_worker_slot", "reserved_or_recovery_cargo"]:
 				has_temporary_wait = true
 			if first_reason.is_empty():
 				first_reason = pre_reason
@@ -1155,8 +1234,11 @@ func _check_task_specific_eligibility(unit: Unit, task: WorkTask) -> String:
 	var structural: String = _check_task_structural_eligibility(unit, task)
 	if not structural.is_empty():
 		return structural
-	if task.excluded_unit_ids.has(unit.get_instance_id()):
+	var uid: int = unit.get_instance_id()
+	if task.excluded_unit_ids.has(uid):
 		return "manually_overridden"
+	if _has_pending_classification_for_task_unit(task, uid):
+		return "pending_interruption_classification"
 	if not task.source.has_worker_slot(unit):
 		return "no_worker_slot"
 	return ""
@@ -1166,7 +1248,7 @@ func _check_pre_nav_eligibility(unit: Unit, task: WorkTask) -> String:
 	# Strict 4-category precedence (R-03B B3 / D4-R2 A02-02):
 	# 1. Structural unit + task incompatibility (never counts as temporary wait)
 	# 2. Explicit manual exclusion (evaluated before busy/personal temporary wait)
-	# 3. Temporary unavailability (personal control / wait / busy / lock / recovery cargo / no slot)
+	# 3. Temporary unavailability (personal control / wait / pending cause / busy / lock / recovery cargo / no slot)
 	# 4. Eligible for navigation check
 	var expected_world: World3D = task.source.get_world_3d() if task.source != null else null
 	var unit_structural: String = _check_unit_structural_eligibility(unit, expected_world)
@@ -1175,8 +1257,11 @@ func _check_pre_nav_eligibility(unit: Unit, task: WorkTask) -> String:
 	var task_structural: String = _check_task_structural_eligibility(unit, task)
 	if not task_structural.is_empty():
 		return task_structural
-	if task.excluded_unit_ids.has(unit.get_instance_id()):
+	var uid: int = unit.get_instance_id()
+	if task.excluded_unit_ids.has(uid):
 		return "manually_overridden"
+	if _has_pending_classification_for_task_unit(task, uid):
+		return "pending_interruption_classification"
 	var unit_temporary: String = _check_unit_temporary_eligibility(unit)
 	if not unit_temporary.is_empty():
 		return unit_temporary

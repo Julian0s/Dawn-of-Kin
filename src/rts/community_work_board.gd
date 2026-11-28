@@ -612,6 +612,7 @@ func reauthorize_gather_task(task: WorkTask) -> Dictionary:
 
 	_revoke_pending_lease_for_task(task)
 	task.excluded_unit_ids.clear()
+	task.authorization_epoch += 1
 	task.state = WorkTask.State.PENDING_WORKERS
 	task.last_reason = ""
 	task.authorize_tree_cut()
@@ -623,6 +624,7 @@ func block_for_reauthorization(task: WorkTask) -> void:
 	if task == null or task.state != WorkTask.State.PENDING_WORKERS or not _tasks.has(task):
 		return
 	_revoke_pending_lease_for_task(task)
+	task.authorization_epoch += 1
 	task.state = WorkTask.State.BLOCKED_REAUTHORIZATION
 	task.last_reason = WorkTask.REASON_ALL_WORKERS_EXCLUDED
 	task.revoke_tree_cut()
@@ -637,6 +639,7 @@ func close_task(task: WorkTask, final_state: WorkTask.State, reason: String = ""
 		return
 
 	_revoke_pending_lease_for_task(task)
+	task.authorization_epoch += 1
 	var sid: int = _find_source_id_for_task(task)
 	if sid != 0:
 		_active_by_source_id.erase(sid)
