@@ -24,15 +24,35 @@ var _economy_admission_reason: String = ""
 var _unit_callbacks: Dictionary = {}
 ## Pending order-level correlations awaiting Unit.order_interruption_cause_committed (ratified B2-R2 two-event contract).
 var _pending_interruption_classifications: Dictionary = {}
+## Pending dispatch demand flag (preserved name for existing integration probes).
 var _flush_queued: bool = false
+## True while exactly one deferred _on_deferred_flush_dispatch callback is pending for _config_epoch.
+var _deferred_flush_scheduled: bool = false
 var _dispatching: bool = false
 var _cancelling_batch_depth: int = 0
 var _is_tearing_down: bool = false
 var _config_epoch: int = 0
+## One-shot guard preventing a committed assignment's own notify_task_updated() from self-scheduling an idle rerun.
+var _internal_assignment_notify_task: WorkTask = null
+var _dispatch_request_count: int = 0
+var _deferred_flush_schedule_count: int = 0
+var _flush_execution_count: int = 0
 
 
 func get_pending_interruption_classification_count() -> int:
 	return _pending_interruption_classifications.size()
+
+
+func get_dispatch_request_count() -> int:
+	return _dispatch_request_count
+
+
+func get_deferred_flush_schedule_count() -> int:
+	return _deferred_flush_schedule_count
+
+
+func get_flush_execution_count() -> int:
+	return _flush_execution_count
 
 
 func _ready() -> void:
@@ -103,10 +123,32 @@ func configure(
 func request_dispatch() -> void:
 	if _is_tearing_down or not is_inside_tree():
 		return
-	if _flush_queued:
-		return
+	_dispatch_request_count += 1
 	_flush_queued = true
-	call_deferred("_flush_dispatch")
+	if _cancelling_batch_depth > 0 or _dispatching:
+		return
+	_schedule_deferred_flush()
+
+
+func _schedule_deferred_flush() -> void:
+	if _is_tearing_down or not is_inside_tree():
+		return
+	if _deferred_flush_scheduled:
+		return
+	_deferred_flush_scheduled = true
+	_deferred_flush_schedule_count += 1
+	call_deferred("_on_deferred_flush_dispatch", _config_epoch)
+
+
+func _on_deferred_flush_dispatch(scheduled_epoch: int) -> void:
+	if scheduled_epoch != _config_epoch or _is_tearing_down or not is_inside_tree():
+		return
+	_deferred_flush_scheduled = false
+	if not _flush_queued:
+		return
+	if _cancelling_batch_depth > 0 or _dispatching:
+		return
+	_flush_dispatch()
 
 
 func cancel_tasks_for_sources(
@@ -247,6 +289,8 @@ func _apply_community_cancel_to_order(unit: Unit, order: GatherResourceOrder) ->
 
 func _unbind_all() -> void:
 	_flush_queued = false
+	_deferred_flush_scheduled = false
+	_internal_assignment_notify_task = null
 	if _board != null and is_instance_valid(_board):
 		if _board.task_registered.is_connected(_on_board_task_registered):
 			_board.task_registered.disconnect(_on_board_task_registered)
@@ -395,6 +439,19 @@ func _on_board_task_registered(_task: WorkTask) -> void:
 
 
 func _on_board_task_updated(task: WorkTask) -> void:
+	var suppress_internal_assignment_request: bool = false
+	if (
+		task != null
+		and _internal_assignment_notify_task == task
+		and _dispatching
+		and _cancelling_batch_depth == 0
+		and task.state == WorkTask.State.IN_PROGRESS
+		and task.assigned_unit != null
+	):
+		# Consume one-shot self-notification guard so any reentrant update on this
+		# same task from another listener still triggers request_dispatch().
+		_internal_assignment_notify_task = null
+		suppress_internal_assignment_request = true
 	if task != null:
 		if task.is_blocked_reauthorization():
 			_purge_pending_classifications_for_task(task)
@@ -411,7 +468,8 @@ func _on_board_task_updated(task: WorkTask) -> void:
 					stale_keys.append(oid_key)
 			for oid_key: Variant in stale_keys:
 				_pending_interruption_classifications.erase(oid_key)
-	request_dispatch()
+	if not suppress_internal_assignment_request:
+		request_dispatch()
 
 
 func _on_board_task_closed(task: WorkTask) -> void:
@@ -653,6 +711,7 @@ func _flush_dispatch() -> void:
 		return
 
 	_dispatching = true
+	_flush_execution_count += 1
 	dispatch_batch_started.emit()
 	_resolve_committed_pending_classifications()
 
@@ -721,8 +780,13 @@ func _flush_dispatch() -> void:
 	dispatch_batch_finished.emit()
 	_dispatching = false
 
-	if _flush_queued and is_inside_tree():
-		call_deferred("_flush_dispatch")
+	if (
+		_flush_queued
+		and not _is_tearing_down
+		and _cancelling_batch_depth == 0
+		and is_inside_tree()
+	):
+		_schedule_deferred_flush()
 
 
 func _partition_pending_tasks_by_group_fifo(pending_tasks: Array[WorkTask]) -> Array[Array]:
@@ -1041,7 +1105,9 @@ func _try_dispatch_unit_to_task(task: WorkTask, chosen_unit: Unit) -> bool:
 	task.assigned_order_revision = installed_revision
 	task.state = WorkTask.State.IN_PROGRESS
 	task.last_reason = ""
+	_internal_assignment_notify_task = task
 	owner_board.notify_task_updated(task)
+	_internal_assignment_notify_task = null
 	if not _reconcile_committed_assignment_after_signal(
 		owner_board, owner_cmd, owner_epoch, task, chosen_unit, order, installed_revision, authorization
 	):
