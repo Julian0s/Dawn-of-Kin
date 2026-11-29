@@ -81,6 +81,9 @@ var _next_task_id: int = 1
 var _next_group_id: int = 1
 var _next_lease_id: int = 1
 var _tasks: Array[WorkTask] = []
+var _active_tasks: Array[WorkTask] = []
+var _owned_tasks_by_instance_id: Dictionary = {}
+var _active_tasks_by_instance_id: Dictionary = {}
 var _active_by_source_id: Dictionary = {}
 var _source_callbacks: Dictionary = {}
 var _pending_leases_by_task_id: Dictionary = {}
@@ -112,10 +115,47 @@ func teardown() -> void:
 		_disconnect_source_entry(src, entry)
 	_source_callbacks.clear()
 	_active_by_source_id.clear()
+	_active_tasks.clear()
+	_active_tasks_by_instance_id.clear()
+	_owned_tasks_by_instance_id.clear()
 	_tasks.clear()
 	_expected_world_ref = null
 	for task: WorkTask in previous_tasks:
 		task.revoke_tree_cut()
+
+
+func _owns_task(task: WorkTask) -> bool:
+	if task == null:
+		return false
+	return _owned_tasks_by_instance_id.get(task.get_instance_id()) == task
+
+
+func _owns_active_task(task: WorkTask) -> bool:
+	if task == null or not task.is_active():
+		return false
+	var iid: int = task.get_instance_id()
+	return _active_tasks_by_instance_id.get(iid) == task and _owned_tasks_by_instance_id.get(iid) == task
+
+
+func _index_active_task(task: WorkTask) -> void:
+	if task == null:
+		return
+	var iid: int = task.get_instance_id()
+	if _active_tasks_by_instance_id.get(iid) == task:
+		return
+	_active_tasks_by_instance_id[iid] = task
+	_active_tasks.append(task)
+
+
+func _remove_active_task(task: WorkTask) -> void:
+	if task == null:
+		return
+	var iid: int = task.get_instance_id()
+	if _active_tasks_by_instance_id.get(iid) == task:
+		_active_tasks_by_instance_id.erase(iid)
+	var idx: int = _active_tasks.find(task)
+	if idx != -1:
+		_active_tasks.remove_at(idx)
 
 
 func configure(p_region_id: StringName, p_world_3d: World3D = null) -> void:
@@ -252,6 +292,7 @@ func register_gather_task(source: ResourceSource, p_group_id: int = 0) -> Dictio
 		if existing != null and existing.is_active():
 			return {"ok": true, "created": false, "task": existing, "reason": "already_registered"}
 		_active_by_source_id.erase(sid)
+		_remove_active_task(existing)
 
 	var task := WorkTask.new()
 	task.task_id = _next_task_id
@@ -268,6 +309,8 @@ func register_gather_task(source: ResourceSource, p_group_id: int = 0) -> Dictio
 	task.authorize_tree_cut()
 
 	_tasks.append(task)
+	_owned_tasks_by_instance_id[task.get_instance_id()] = task
+	_index_active_task(task)
 	_active_by_source_id[sid] = task
 	_bind_source_signals(source, sid)
 	task_registered.emit(task)
@@ -291,6 +334,7 @@ func get_active_task_for_source(source: ResourceSource) -> WorkTask:
 	var task: WorkTask = _active_by_source_id[sid] as WorkTask
 	if task == null or not task.is_active():
 		_active_by_source_id.erase(sid)
+		_remove_active_task(task)
 		return null
 	return task
 
@@ -299,7 +343,7 @@ func get_tasks_in_group(group_id: int) -> Array[WorkTask]:
 	var result: Array[WorkTask] = []
 	if group_id <= 0:
 		return result
-	for task: WorkTask in _tasks:
+	for task: WorkTask in _active_tasks:
 		if task != null and task.is_active() and task.group_id == group_id:
 			result.append(task)
 	return result
@@ -308,7 +352,7 @@ func get_tasks_in_group(group_id: int) -> Array[WorkTask]:
 func has_active_tasks_in_group(group_id: int) -> bool:
 	if group_id <= 0:
 		return false
-	for task: WorkTask in _tasks:
+	for task: WorkTask in _active_tasks:
 		if task != null and task.is_active() and task.group_id == group_id:
 			return true
 	return false
@@ -317,7 +361,7 @@ func has_active_tasks_in_group(group_id: int) -> bool:
 func get_group_resource_id(group_id: int) -> StringName:
 	if group_id <= 0:
 		return &""
-	for task: WorkTask in _tasks:
+	for task: WorkTask in _active_tasks:
 		if task != null and task.is_active() and task.group_id == group_id:
 			return task.resource_id
 	return &""
@@ -325,7 +369,7 @@ func get_group_resource_id(group_id: int) -> StringName:
 
 func get_active_tasks() -> Array[WorkTask]:
 	var active: Array[WorkTask] = []
-	for task: WorkTask in _tasks:
+	for task: WorkTask in _active_tasks:
 		if task != null and task.is_active():
 			active.append(task)
 	return active
@@ -333,7 +377,7 @@ func get_active_tasks() -> Array[WorkTask]:
 
 func get_pending_tasks() -> Array[WorkTask]:
 	var pending: Array[WorkTask] = []
-	for task: WorkTask in _tasks:
+	for task: WorkTask in _active_tasks:
 		if task != null and task.state == WorkTask.State.PENDING_WORKERS:
 			pending.append(task)
 	return pending
@@ -341,7 +385,7 @@ func get_pending_tasks() -> Array[WorkTask]:
 
 func get_blocked_tasks() -> Array[WorkTask]:
 	var blocked: Array[WorkTask] = []
-	for task: WorkTask in _tasks:
+	for task: WorkTask in _active_tasks:
 		if task != null and task.state == WorkTask.State.BLOCKED_REAUTHORIZATION:
 			blocked.append(task)
 	return blocked
@@ -354,7 +398,7 @@ func get_all_tasks() -> Array[WorkTask]:
 func get_active_task_for_unit(unit: Unit) -> WorkTask:
 	if unit == null or not is_instance_valid(unit):
 		return null
-	for task: WorkTask in _tasks:
+	for task: WorkTask in _active_tasks:
 		if (
 			task != null
 			and task.state == WorkTask.State.IN_PROGRESS
@@ -371,7 +415,7 @@ func has_pending_dispatch_lease(task_id: int) -> bool:
 
 
 func begin_task_dispatch(task: WorkTask, unit: Unit) -> DispatchLease:
-	if not is_inside_tree() or task == null or not _tasks.has(task):
+	if not is_inside_tree() or not _owns_active_task(task):
 		return null
 	if task.state != WorkTask.State.PENDING_WORKERS or task.assigned_unit != null or task.assigned_order != null:
 		return null
@@ -429,7 +473,7 @@ func validate_dispatch_lease_for_installation(
 	if lease._state != DispatchLease.State.ACTIVE:
 		return false
 	var task: WorkTask = lease.get_task()
-	if task == null or not _tasks.has(task) or task.task_id != lease._task_id or _pending_leases_by_task_id.get(task.task_id) != lease:
+	if not _owns_active_task(task) or task.task_id != lease._task_id or _pending_leases_by_task_id.get(task.task_id) != lease:
 		return false
 	if task.state != WorkTask.State.PENDING_WORKERS or task.assigned_unit != null or task.assigned_order != null:
 		return false
@@ -495,7 +539,7 @@ func is_dispatch_lease_valid_for_commit(lease: DispatchLease) -> bool:
 	if lease._state != DispatchLease.State.INSTALLING:
 		return false
 	var task: WorkTask = lease.get_task()
-	if task == null or not _tasks.has(task) or task.task_id != lease._task_id or _pending_leases_by_task_id.get(task.task_id) != lease:
+	if not _owns_active_task(task) or task.task_id != lease._task_id or _pending_leases_by_task_id.get(task.task_id) != lease:
 		return false
 	if task.state != WorkTask.State.PENDING_WORKERS or task.assigned_unit != null or task.assigned_order != null:
 		return false
@@ -590,8 +634,10 @@ func get_cancellable_tasks_for_sources(
 
 
 func notify_task_updated(task: WorkTask) -> void:
-	if task == null or not _tasks.has(task):
+	if not _owns_task(task):
 		return
+	if not task.is_active():
+		_remove_active_task(task)
 	task_updated.emit(task)
 
 
@@ -599,7 +645,7 @@ func reauthorize_gather_task(task: WorkTask) -> Dictionary:
 	## Explicit player reauthorization (R-03A D1-C / D0-A01) for a task in BLOCKED_REAUTHORIZATION.
 	## Preserves task identity/group, clears only this task's manual worker exclusions,
 	## and notifies CommunityTaskDispatcher through normal event-driven eligibility & guards.
-	if task == null or not _tasks.has(task) or not task.is_active():
+	if not _owns_active_task(task):
 		return {"ok": false, "reauthorized": false, "task": null, "reason": "task_not_active"}
 	if not task.is_blocked_reauthorization():
 		return {"ok": false, "reauthorized": false, "task": task, "reason": "task_not_blocked"}
@@ -621,7 +667,7 @@ func reauthorize_gather_task(task: WorkTask) -> Dictionary:
 
 
 func block_for_reauthorization(task: WorkTask) -> void:
-	if task == null or task.state != WorkTask.State.PENDING_WORKERS or not _tasks.has(task):
+	if not _owns_active_task(task) or task.state != WorkTask.State.PENDING_WORKERS:
 		return
 	_revoke_pending_lease_for_task(task)
 	task.authorization_epoch += 1
@@ -650,6 +696,7 @@ func close_task(task: WorkTask, final_state: WorkTask.State, reason: String = ""
 	task.last_reason = reason
 	task.clear_assignment()
 	task.revoke_tree_cut()
+	_remove_active_task(task)
 	task_closed.emit(task)
 
 
@@ -706,6 +753,7 @@ func _on_source_tree_exited(sid: int) -> void:
 	var task: WorkTask = _active_by_source_id[sid] as WorkTask
 	if task == null or not task.is_active():
 		_active_by_source_id.erase(sid)
+		_remove_active_task(task)
 		_unbind_source_signals(sid, null)
 		return
 	if not task.has_assigned_worker():
@@ -720,6 +768,7 @@ func _on_source_depleted(_source: ResourceSource, sid: int) -> void:
 	var task: WorkTask = _active_by_source_id[sid] as WorkTask
 	if task == null or not task.is_active():
 		_active_by_source_id.erase(sid)
+		_remove_active_task(task)
 		return
 	if not task.has_assigned_worker():
 		close_task(task, WorkTask.State.FAILED, "source_depleted")
