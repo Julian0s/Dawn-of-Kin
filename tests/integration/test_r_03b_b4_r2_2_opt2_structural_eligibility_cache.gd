@@ -596,7 +596,7 @@ func test_opt2_t10_reauthorization_blocking_cancellation_during_evaluation() -> 
 	var t1: WorkTask = board.register_gather_task(rocks[1], gid)["task"] as WorkTask
 	var t2: WorkTask = board.register_gather_task(rocks[2], gid)["task"] as WorkTask
 
-	# Callback on task_waiting for t0 cancels t1 and frees leader_b + downgrades leader_a -> cache MUST invalidate!
+	# Callback on task_waiting for t0 cancels t1 and blocks t2 -> cache MUST invalidate cleanly.
 	var triggered := [false]
 	var cb := func(waiting_task: WorkTask, _reason: String) -> void:
 		if not triggered[0] and waiting_task == t0:
@@ -978,4 +978,316 @@ func test_opt2_t18_preserves_homologated_opt1_coalescing_and_zero_polling() -> v
 	assert_eq(d_idle["flushes"], 0, "OPT2-T18: Zero flushes in steady state")
 	if d_idle["supported"]:
 		assert_eq(d_idle["evals"], 0, "OPT2-T18: Zero structural evals in steady state")
+	await _teardown_main(ctx)
+
+
+# ==============================================================================
+# OPT2-T19 (OPT2-OBS01): Unequivocal task_structural key without 20-bit weight truncation
+# ==============================================================================
+func test_opt2_t19_obs01_no_weight_truncation_collision_in_task_structural_cache() -> void:
+	var ctx := await _boot_main()
+	var main: MainScene = ctx["main"] as MainScene
+	var board: CommunityWorkBoard = ctx["board"] as CommunityWorkBoard
+	var disp: CommunityTaskDispatcher = ctx["dispatcher"] as CommunityTaskDispatcher
+	var leader_a: Unit = ctx["leader_a"] as Unit
+	var leader_b: Unit = ctx["leader_b"] as Unit
+	var trees := _find_sources_by_resource(main, &"wood")
+	var rocks := _find_sources_by_resource(main, &"stone")
+	var bushes := _find_sources_by_resource(main, &"food")
+
+	# Two valid STONE definitions sharing identical lower 20 bits (10 == 1048586 & 0xFFFFF).
+	var light_weight: int = 10
+	var heavy_weight: int = (1 << 20) + light_weight # 1048586
+	assert_eq(
+		(int(WorkTask.Kind.GATHER_STONE) << 20) | (light_weight & 0xFFFFF),
+		(int(WorkTask.Kind.GATHER_STONE) << 20) | (heavy_weight & 0xFFFFF),
+		"OPT2-T19: Fixture confirms exact 20-bit masked key collision of legacy key formula"
+	)
+
+	var base_stone_def: ResourceDefinition = rocks[0].get_definition()
+	var def_light: ResourceDefinition = base_stone_def.duplicate() as ResourceDefinition
+	def_light.unit_weight = light_weight
+	var def_heavy: ResourceDefinition = base_stone_def.duplicate() as ResourceDefinition
+	def_heavy.unit_weight = heavy_weight
+	assert_true(def_light.is_valid(), "OPT2-T19: Light definition valid")
+	assert_true(def_heavy.is_valid(), "OPT2-T19: Heavy definition (> 20-bit) valid under ResourceDefinition.is_valid()")
+
+	# Preserve and check real baseline wood/stone/food weights first.
+	assert_eq(trees[0].get_definition().unit_weight, 2, "OPT2-T19: Preserved wood weight == 2")
+	assert_eq(rocks[0].get_definition().unit_weight, 3, "OPT2-T19: Preserved stone weight == 3")
+	assert_eq(bushes[0].get_definition().unit_weight, 1, "OPT2-T19: Preserved food weight == 1")
+
+	# Part A (heavy evaluated BEFORE light in same dispatch loop for same unit & category):
+	# rocks[0] = heavy (1048586 > cap 20 -> insufficient_carry_capacity),
+	# rocks[1] = light (10 <= cap 20 -> eligible!).
+	# Keep leader_a busy; leader_b is IDLE with default cap 20.
+	assert_true(leader_a.issue_personal_order(MoveOrder.new(Vector3(-12.0, 0.0, -10.0))))
+	leader_b.global_position = rocks[1].global_position + Vector3(-1.4, 0.0, 0.0)
+	rocks[0].definition = def_heavy
+	rocks[1].definition = def_light
+
+	var gid_a: int = board.allocate_group_id()
+	var t_heavy_a: WorkTask = board.register_gather_task(rocks[0], gid_a)["task"] as WorkTask
+	var t_light_a: WorkTask = board.register_gather_task(rocks[1], gid_a)["task"] as WorkTask
+	# Ensure resource_definition reflects the test source definitions cleanly.
+	assert_eq(t_heavy_a.source.get_definition().unit_weight, heavy_weight)
+	assert_eq(t_light_a.source.get_definition().unit_weight, light_weight)
+
+	# Uncached ground-truth reference BEFORE flush:
+	assert_eq(disp._check_task_structural_eligibility(leader_b, t_heavy_a), "insufficient_carry_capacity")
+	assert_eq(disp._check_task_structural_eligibility(leader_b, t_light_a), "")
+
+	disp._flush_dispatch()
+
+	assert_null(t_heavy_a.assigned_unit, "OPT2-T19A: Heavy task (> cap 20) not assigned")
+	assert_eq(t_heavy_a.state, WorkTask.State.PENDING_WORKERS)
+	assert_eq(t_heavy_a.last_reason, "insufficient_carry_capacity", "OPT2-T19A: Heavy task exact reason preserved")
+	assert_eq(t_light_a.assigned_unit, leader_b, "OPT2-T19A: Light task (weight 10) MUST NOT collide with heavy task cache entry")
+	assert_eq(t_light_a.state, WorkTask.State.IN_PROGRESS)
+
+	# Part B (light evaluated BEFORE heavy while workers are busy -> then compare uncached vs cached reasons):
+	# Both leader_a (cap 20) and leader_b (cap 20) busy; leader_b cancelled personal move, instead keep both busy
+	# and add a 3rd unit with high capacity (cap = heavy_weight + 10) vs regular cap = 20.
+	board.close_task(t_heavy_a, WorkTask.State.CANCELLED, "part_b_reset")
+	board.close_task(t_light_a, WorkTask.State.CANCELLED, "part_b_reset")
+	leader_b.cancel_current_order()
+	assert_true(leader_b.issue_personal_order(MoveOrder.new(Vector3(-12.0, 0.0, -8.0))))
+
+	var strong_u := _spawn_custom_unit(
+		ctx, "Opt2StrongUnit", &"opt2_strong_u", "Forte",
+		CharacterDefinition.HouseAffiliation.FOUNDING_HOUSE,
+		CharacterDefinition.FoundingHouseOrigin.DIRECT_DESCENDANT,
+		CharacterDefinition.AgeStage.ADULT,
+		rocks[2].global_position + Vector3(-1.5, 0.0, 0.0)
+	)
+	assert_true(strong_u.get_carry_load().set_base_capacity(heavy_weight + 10))
+	assert_true(strong_u.issue_personal_order(MoveOrder.new(Vector3(-12.0, 0.0, -6.0))))
+
+	rocks[2].definition = def_light
+	rocks[3].definition = def_heavy
+	# Also verify category separation using exact same weight on WOOD vs STONE for a CHILD unit:
+	var child_u := _spawn_custom_unit(
+		ctx, "Opt2ChildWeightSep", &"opt2_child_wsep", "Crianca Peso",
+		CharacterDefinition.HouseAffiliation.COMMUNITY,
+		CharacterDefinition.FoundingHouseOrigin.NONE,
+		CharacterDefinition.AgeStage.CHILD,
+		bushes[0].global_position + Vector3(-1.4, 0.0, 0.0)
+	)
+	var def_heavy_food: ResourceDefinition = bushes[0].get_definition().duplicate() as ResourceDefinition
+	def_heavy_food.unit_weight = light_weight
+	bushes[0].definition = def_heavy_food
+
+	var gid_b: int = board.allocate_group_id()
+	var t_light_b: WorkTask = board.register_gather_task(rocks[2], gid_b)["task"] as WorkTask
+	var t_heavy_b: WorkTask = board.register_gather_task(rocks[3], gid_b)["task"] as WorkTask
+	var t_wood_sep: WorkTask = board.register_gather_task(trees[0], gid_b)["task"] as WorkTask
+	var t_food_sep: WorkTask = board.register_gather_task(bushes[0], gid_b)["task"] as WorkTask
+
+	var cache := disp._create_eval_cache()
+	# Populate light STONE first, then check heavy STONE, WOOD, FOOD across units:
+	for u: Unit in [leader_b, strong_u, child_u]:
+		assert_eq(
+			disp._check_task_structural_eligibility_cached(u, t_light_b, cache),
+			disp._check_task_structural_eligibility(u, t_light_b),
+			"OPT2-T19B: Light stone matches uncached for %s" % u.name
+		)
+		assert_eq(
+			disp._check_task_structural_eligibility_cached(u, t_heavy_b, cache),
+			disp._check_task_structural_eligibility(u, t_heavy_b),
+			"OPT2-T19B: Heavy stone matches uncached without 20-bit collision for %s" % u.name
+		)
+		assert_eq(
+			disp._check_task_structural_eligibility_cached(u, t_wood_sep, cache),
+			disp._check_task_structural_eligibility(u, t_wood_sep),
+			"OPT2-T19B: Wood matches uncached for %s" % u.name
+		)
+		assert_eq(
+			disp._check_task_structural_eligibility_cached(u, t_food_sep, cache),
+			disp._check_task_structural_eligibility(u, t_food_sep),
+			"OPT2-T19B: Food with same weight matches uncached for %s" % u.name
+		)
+	# Explicitly verify distinct outcomes on leader_b (light="" vs heavy="insufficient_carry_capacity"),
+	# strong_u (light="" and heavy=""), and child_u (food="" vs stone/wood="age_restricted_task").
+	assert_eq(disp._check_task_structural_eligibility_cached(leader_b, t_light_b, cache), "")
+	assert_eq(disp._check_task_structural_eligibility_cached(leader_b, t_heavy_b, cache), "insufficient_carry_capacity")
+	assert_eq(disp._check_task_structural_eligibility_cached(strong_u, t_heavy_b, cache), "")
+	assert_eq(disp._check_task_structural_eligibility_cached(child_u, t_food_sep, cache), "")
+	assert_eq(disp._check_task_structural_eligibility_cached(child_u, t_light_b, cache), UnitControlPermissions.REASON_AGE_RESTRICTED_TASK)
+	assert_eq(disp._check_task_structural_eligibility_cached(child_u, t_wood_sep, cache), UnitControlPermissions.REASON_AGE_RESTRICTED_TASK)
+
+	# Place leader_b closest to rocks[3] so its cap-20 insufficient_carry_capacity precedes busy strong_u,
+	# while child_u stays closest to bushes[0] and picks up light food.
+	leader_b.global_position = rocks[3].global_position + Vector3(-1.2, 0.0, 0.0)
+	strong_u.global_position = Vector3(-14.0, 0.0, -14.0)
+	disp._flush_dispatch()
+	assert_eq(t_heavy_b.last_reason, "insufficient_carry_capacity", "OPT2-T19B: Flush preserves insufficient_carry_capacity on t_heavy_b (closest candidate leader_b has cap 20)")
+	assert_eq(t_food_sep.assigned_unit, child_u, "OPT2-T19B: Child legitimately assigned to food (weight 10)")
+
+	await _teardown_main(ctx)
+
+
+# ==============================================================================
+# OPT2-T20 (OPT2-OBS02): Reentrant unit availability mutation via task_waiting
+# ==============================================================================
+func test_opt2_t20_obs02_reentrant_unit_availability_change_via_task_waiting() -> void:
+	# Part A: Busy unit becomes AVAILABLE during task_waiting emission -> subsequent task in SAME flush uses fresh state.
+	var ctx_a := await _boot_main()
+	var main_a: MainScene = ctx_a["main"] as MainScene
+	var board_a: CommunityWorkBoard = ctx_a["board"] as CommunityWorkBoard
+	var disp_a: CommunityTaskDispatcher = ctx_a["dispatcher"] as CommunityTaskDispatcher
+	var la_a: Unit = ctx_a["leader_a"] as Unit
+	var lb_a: Unit = ctx_a["leader_b"] as Unit
+	var rocks_a := _find_sources_by_resource(main_a, &"stone")
+	var bushes_a := _find_sources_by_resource(main_a, &"food")
+
+	assert_true(la_a.issue_personal_order(MoveOrder.new(Vector3(-12.0, 0.0, -10.0))))
+	assert_true(lb_a.issue_personal_order(MoveOrder.new(Vector3(-12.0, 0.0, -8.0))))
+	lb_a.global_position = bushes_a[0].global_position + Vector3(-1.4, 0.0, 0.0)
+
+	var g1_a: int = board_a.allocate_group_id()
+	var g2_a: int = board_a.allocate_group_id()
+	var t0_a: WorkTask = board_a.register_gather_task(rocks_a[0], g1_a)["task"] as WorkTask
+	var t1_a: WorkTask = board_a.register_gather_task(rocks_a[1], g1_a)["task"] as WorkTask
+	var t2_a: WorkTask = board_a.register_gather_task(bushes_a[0], g2_a)["task"] as WorkTask
+
+	var hits_inside_cb_a := [-1]
+	var triggered_a := [false]
+	var cb_a := func(waiting_task: WorkTask, reason: String) -> void:
+		if not triggered_a[0] and waiting_task == t0_a:
+			triggered_a[0] = true
+			hits_inside_cb_a[0] = disp_a.get_structural_eligibility_cache_hit_count()
+			assert_eq(reason, "personal_control_active", "OPT2-T20A: t0 wait reason before callback")
+			# Mutate leader_b availability from busy/personal -> COMMUNITY_FREE + IDLE mid-flush!
+			lb_a.cancel_current_order()
+	disp_a.task_waiting.connect(cb_a)
+
+	var c0_a := _capture_opt2_counters(disp_a)
+	disp_a._flush_dispatch()
+	disp_a.task_waiting.disconnect(cb_a)
+	var c1_a := _capture_opt2_counters(disp_a)
+	var d_a := _delta_counters(c0_a, c1_a)
+
+	assert_true(triggered_a[0], "OPT2-T20A: task_waiting fired during pending task evaluation")
+	assert_true(hits_inside_cb_a[0] - int(c0_a["hits"]) >= 2, "OPT2-T20A: Eval cache WAS populated & hit before task_waiting callback")
+	assert_true(d_a["invalidations"] >= 1, "OPT2-T20A: task_waiting invalidated eval cache")
+	assert_eq(t0_a.state, WorkTask.State.PENDING_WORKERS)
+	assert_eq(t0_a.last_reason, "personal_control_active")
+	assert_eq(t1_a.state, WorkTask.State.PENDING_WORKERS)
+	# Group 2 runs immediately after Group 1 in the SAME flush and MUST see leader_b as newly available!
+	assert_eq(t2_a.state, WorkTask.State.IN_PROGRESS, "OPT2-T20A: Group 2 in same flush assigns freed leader_b (no stale busy cache)")
+	assert_eq(t2_a.assigned_unit, lb_a)
+	assert_eq(lb_a.get_current_order().get_order_origin(), UnitOrder.OrderOrigin.COMMUNITY)
+	assert_eq(t2_a.assigned_order_revision, lb_a.get_order_revision())
+	assert_false(board_a.has_pending_dispatch_lease(t2_a.task_id), "OPT2-T20A: Zero orphan dispatch lease")
+	await _teardown_main(ctx_a)
+
+	# Part B: Initially IDLE unit becomes BUSY (personal MoveOrder) during task_waiting -> must NOT be dispatched via stale cache.
+	var ctx_b := await _boot_main()
+	var main_b: MainScene = ctx_b["main"] as MainScene
+	var board_b: CommunityWorkBoard = ctx_b["board"] as CommunityWorkBoard
+	var disp_b: CommunityTaskDispatcher = ctx_b["dispatcher"] as CommunityTaskDispatcher
+	var la_b: Unit = ctx_b["leader_a"] as Unit
+	var lb_b: Unit = ctx_b["leader_b"] as Unit
+	var rocks_b := _find_sources_by_resource(main_b, &"stone")
+	var bushes_b := _find_sources_by_resource(main_b, &"food")
+
+	assert_true(la_b.issue_personal_order(MoveOrder.new(Vector3(-12.0, 0.0, -10.0))))
+	var g1_b: int = board_b.allocate_group_id()
+	var g2_b: int = board_b.allocate_group_id()
+	var t0_b: WorkTask = board_b.register_gather_task(rocks_b[0], g1_b)["task"] as WorkTask
+	t0_b.excluded_unit_ids[lb_b.get_instance_id()] = true
+	var t1_b: WorkTask = board_b.register_gather_task(bushes_b[0], g2_b)["task"] as WorkTask
+	# Reverse exclusion on t1_b: exclude la_b so lb_b is the only potentially eligible worker on t1_b!
+	t1_b.excluded_unit_ids[la_b.get_instance_id()] = true
+
+	var lb_personal_move := MoveOrder.new(Vector3(4.0, 0.0, 4.0))
+	var hits_inside_cb_b := [-1]
+	var triggered_b := [false]
+	var cb_b := func(waiting_task: WorkTask, _reason: String) -> void:
+		if not triggered_b[0] and waiting_task == t0_b:
+			triggered_b[0] = true
+			hits_inside_cb_b[0] = disp_b.get_structural_eligibility_cache_hit_count()
+			assert_true(lb_b.issue_personal_order(lb_personal_move))
+	disp_b.task_waiting.connect(cb_b)
+
+	var c0_b := _capture_opt2_counters(disp_b)
+	disp_b._flush_dispatch()
+	disp_b.task_waiting.disconnect(cb_b)
+	var c1_b := _capture_opt2_counters(disp_b)
+	var d_b := _delta_counters(c0_b, c1_b)
+
+	assert_true(triggered_b[0], "OPT2-T20B: task_waiting callback fired on t0_b")
+	assert_true(hits_inside_cb_b[0] - int(c0_b["hits"]) >= 2, "OPT2-T20B: Cache was populated & hit before callback")
+	assert_true(d_b["invalidations"] >= 1, "OPT2-T20B: Cache invalidated on task_waiting")
+	assert_eq(lb_b.get_current_order(), lb_personal_move, "OPT2-T20B: Personal order preserved")
+	assert_null(t1_b.assigned_unit, "OPT2-T20B: t1_b MUST NOT assign busy lb_b from stale cache")
+	assert_eq(d_b["authority_revals"], 0, "OPT2-T20B: Caught in pre-nav evaluation BEFORE reaching _try_dispatch_unit_to_task")
+	assert_eq(t1_b.state, WorkTask.State.PENDING_WORKERS)
+	# Verify strict 4-category precedence + match with uncached pre-nav evaluation:
+	assert_eq(disp_b._check_pre_nav_eligibility(la_b, t1_b), "manually_overridden")
+	assert_eq(disp_b._check_pre_nav_eligibility(lb_b, t1_b), "personal_control_active")
+	assert_eq(t1_b.last_reason, "manually_overridden", "OPT2-T20B: First sorted candidate la_b reports manual override before temporary wait, while lb_b provides temporary wait")
+	assert_false(board_b.has_pending_dispatch_lease(t1_b.task_id))
+	await _teardown_main(ctx_b)
+
+
+# ==============================================================================
+# OPT2-T21 (OPT2-OBS02): Reentrant unit aptitude/permission mutation via task_waiting
+# ==============================================================================
+func test_opt2_t21_obs02_reentrant_unit_aptitude_mutation_via_task_waiting() -> void:
+	var ctx := await _boot_main()
+	var main: MainScene = ctx["main"] as MainScene
+	var board: CommunityWorkBoard = ctx["board"] as CommunityWorkBoard
+	var disp: CommunityTaskDispatcher = ctx["dispatcher"] as CommunityTaskDispatcher
+	var la: Unit = ctx["leader_a"] as Unit
+	var lb: Unit = ctx["leader_b"] as Unit
+	var rocks := _find_sources_by_resource(main, &"stone")
+
+	# leader_a busy on MoveOrder; leader_b IDLE + ADULT initially.
+	assert_true(la.issue_personal_order(MoveOrder.new(Vector3(-12.0, 0.0, -10.0))))
+	var g1: int = board.allocate_group_id()
+	var g2: int = board.allocate_group_id()
+	var t0: WorkTask = board.register_gather_task(rocks[0], g1)["task"] as WorkTask
+	t0.excluded_unit_ids[lb.get_instance_id()] = true
+	var t1: WorkTask = board.register_gather_task(rocks[1], g2)["task"] as WorkTask
+	t1.excluded_unit_ids[la.get_instance_id()] = true # Only lb could work t1 while la is excluded.
+
+	var lb_rev_before: int = lb.get_order_revision()
+	var hits_inside_cb := [-1]
+	var triggered := [false]
+	var cb := func(waiting_task: WorkTask, _reason: String) -> void:
+		if not triggered[0] and waiting_task == t0:
+			triggered[0] = true
+			hits_inside_cb[0] = disp.get_structural_eligibility_cache_hit_count()
+			# Downgrade lb aptitude to valid CHILD Direct Descendant mid-flush (CHILD cannot gather STONE -> structural task incompatibility)!
+			var child_def := lb.get_definition().duplicate() as CharacterDefinition
+			child_def.founding_house_origin = CharacterDefinition.FoundingHouseOrigin.DIRECT_DESCENDANT
+			child_def.age_stage = CharacterDefinition.AgeStage.CHILD
+			assert_true(child_def.is_valid(), "OPT2-T21: Valid CHILD CharacterDefinition")
+			lb.definition = child_def
+	disp.task_waiting.connect(cb)
+
+	var c0 := _capture_opt2_counters(disp)
+	disp._flush_dispatch()
+	disp.task_waiting.disconnect(cb)
+	var c1 := _capture_opt2_counters(disp)
+	var d := _delta_counters(c0, c1)
+
+	assert_true(triggered[0], "OPT2-T21: task_waiting callback fired during pending evaluation")
+	assert_true(hits_inside_cb[0] - int(c0["hits"]) >= 2, "OPT2-T21: Eval cache WAS populated & hit before aptitude mutation")
+	assert_true(d["invalidations"] >= 1, "OPT2-T21: task_waiting invalidated eval cache")
+
+	# Without cache invalidation, t1 would see lb as cached ADULT/IDLE and attempt _try_dispatch_unit_to_task
+	# (leaving authority_revals == 1 and t1 in PENDING_WORKERS).
+	# With proper invalidation: pre-nav catches age_restricted_task (structural) for lb and manually_overridden for la,
+	# zero workers provide temporary wait, authority_revals == 0, and t1 transitions cleanly to BLOCKED_REAUTHORIZATION!
+	assert_eq(d["authority_revals"], 0, "OPT2-T21: Structural incompatibility caught in pre-nav without touching _try_dispatch_unit_to_task")
+	assert_null(t1.assigned_unit, "OPT2-T21: Downgraded lb never assigned to stone")
+	assert_null(lb.get_current_order())
+	assert_eq(lb.get_order_revision(), lb_rev_before, "OPT2-T21: leader_b revision untouched")
+	assert_eq(t1.state, WorkTask.State.BLOCKED_REAUTHORIZATION, "OPT2-T21: With la excluded and lb structurally ineligible, t1 MUST block for reauthorization")
+	assert_eq(disp._check_pre_nav_eligibility(lb, t1), UnitControlPermissions.REASON_AGE_RESTRICTED_TASK, "OPT2-T21: Matches uncached structural classification for lb")
+	assert_eq(disp._check_pre_nav_eligibility(la, t1), "manually_overridden", "OPT2-T21: Matches uncached 4-category precedence (manual before temporary) for la")
+	assert_false(board.has_pending_dispatch_lease(t0.task_id))
+	assert_false(board.has_pending_dispatch_lease(t1.task_id))
 	await _teardown_main(ctx)

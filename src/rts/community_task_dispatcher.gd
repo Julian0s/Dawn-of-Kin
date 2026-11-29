@@ -1445,18 +1445,25 @@ func _check_task_structural_eligibility_cached(
 	if def == null or not def.is_valid():
 		return _check_task_structural_eligibility(unit, task)
 	var uid: int = unit.get_instance_id()
-	var key: int = (int(task.kind) << 20) | (def.unit_weight & 0xFFFFF)
+	var task_kind: int = int(task.kind)
+	var unit_weight: int = def.unit_weight
 	var by_uid: Dictionary = eval_cache["task_structural"] as Dictionary
-	var unit_bucket: Dictionary
+	var by_kind: Dictionary
 	if by_uid.has(uid):
-		unit_bucket = by_uid[uid] as Dictionary
-		if unit_bucket.has(key):
-			return String(unit_bucket[key])
+		by_kind = by_uid[uid] as Dictionary
 	else:
-		unit_bucket = {}
-		by_uid[uid] = unit_bucket
+		by_kind = {}
+		by_uid[uid] = by_kind
+	var by_weight: Dictionary
+	if by_kind.has(task_kind):
+		by_weight = by_kind[task_kind] as Dictionary
+		if by_weight.has(unit_weight):
+			return String(by_weight[unit_weight])
+	else:
+		by_weight = {}
+		by_kind[task_kind] = by_weight
 	var reason: String = _check_task_structural_eligibility(unit, task)
-	unit_bucket[key] = reason
+	by_weight[unit_weight] = reason
 	return reason
 
 
