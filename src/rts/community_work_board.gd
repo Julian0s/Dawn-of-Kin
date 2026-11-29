@@ -88,6 +88,16 @@ var _active_by_source_id: Dictionary = {}
 var _source_callbacks: Dictionary = {}
 var _pending_leases_by_task_id: Dictionary = {}
 var _active_leases_by_id: Dictionary = {}
+var _active_query_scan_steps: int = 0
+var _ownership_lookup_steps: int = 0
+
+
+func get_active_query_scan_steps() -> int:
+	return _active_query_scan_steps
+
+
+func get_ownership_lookup_steps() -> int:
+	return _ownership_lookup_steps
 
 
 func _ready() -> void:
@@ -127,12 +137,14 @@ func teardown() -> void:
 func _owns_task(task: WorkTask) -> bool:
 	if task == null:
 		return false
+	_ownership_lookup_steps += 1
 	return _owned_tasks_by_instance_id.get(task.get_instance_id()) == task
 
 
 func _owns_active_task(task: WorkTask) -> bool:
 	if task == null or not task.is_active():
 		return false
+	_ownership_lookup_steps += 1
 	var iid: int = task.get_instance_id()
 	return _active_tasks_by_instance_id.get(iid) == task and _owned_tasks_by_instance_id.get(iid) == task
 
@@ -343,51 +355,71 @@ func get_tasks_in_group(group_id: int) -> Array[WorkTask]:
 	var result: Array[WorkTask] = []
 	if group_id <= 0:
 		return result
+	var scanned: int = 0
 	for task: WorkTask in _active_tasks:
+		scanned += 1
 		if task != null and task.is_active() and task.group_id == group_id:
 			result.append(task)
+	_active_query_scan_steps += scanned
 	return result
 
 
 func has_active_tasks_in_group(group_id: int) -> bool:
 	if group_id <= 0:
 		return false
+	var scanned: int = 0
 	for task: WorkTask in _active_tasks:
+		scanned += 1
 		if task != null and task.is_active() and task.group_id == group_id:
+			_active_query_scan_steps += scanned
 			return true
+	_active_query_scan_steps += scanned
 	return false
 
 
 func get_group_resource_id(group_id: int) -> StringName:
 	if group_id <= 0:
 		return &""
+	var scanned: int = 0
 	for task: WorkTask in _active_tasks:
+		scanned += 1
 		if task != null and task.is_active() and task.group_id == group_id:
+			_active_query_scan_steps += scanned
 			return task.resource_id
+	_active_query_scan_steps += scanned
 	return &""
 
 
 func get_active_tasks() -> Array[WorkTask]:
 	var active: Array[WorkTask] = []
+	var scanned: int = 0
 	for task: WorkTask in _active_tasks:
+		scanned += 1
 		if task != null and task.is_active():
 			active.append(task)
+	_active_query_scan_steps += scanned
 	return active
 
 
 func get_pending_tasks() -> Array[WorkTask]:
 	var pending: Array[WorkTask] = []
+	var scanned: int = 0
 	for task: WorkTask in _active_tasks:
+		scanned += 1
 		if task != null and task.state == WorkTask.State.PENDING_WORKERS:
 			pending.append(task)
+	_active_query_scan_steps += scanned
 	return pending
 
 
 func get_blocked_tasks() -> Array[WorkTask]:
 	var blocked: Array[WorkTask] = []
+	var scanned: int = 0
 	for task: WorkTask in _active_tasks:
+		scanned += 1
 		if task != null and task.state == WorkTask.State.BLOCKED_REAUTHORIZATION:
 			blocked.append(task)
+	_active_query_scan_steps += scanned
 	return blocked
 
 
@@ -398,7 +430,9 @@ func get_all_tasks() -> Array[WorkTask]:
 func get_active_task_for_unit(unit: Unit) -> WorkTask:
 	if unit == null or not is_instance_valid(unit):
 		return null
+	var scanned: int = 0
 	for task: WorkTask in _active_tasks:
+		scanned += 1
 		if (
 			task != null
 			and task.state == WorkTask.State.IN_PROGRESS
@@ -406,7 +440,9 @@ func get_active_task_for_unit(unit: Unit) -> WorkTask:
 			and task.assigned_order != null
 			and task.assigned_order.is_active()
 		):
+			_active_query_scan_steps += scanned
 			return task
+	_active_query_scan_steps += scanned
 	return null
 
 

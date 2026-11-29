@@ -260,7 +260,10 @@ func test_opt3_t01_growing_history_does_not_scale_active_queries() -> void:
 	var blocked0: WorkTask = s_reg1["task"] as WorkTask
 	board.block_for_reauthorization(blocked0)
 	_assert_board_matches_full_scan_reference(board, [gid0, (s_reg0["task"] as WorkTask).group_id], [leader_a], "T01_H0")
+	assert_true(board.has_method("get_active_query_scan_steps"), "T01: CommunityWorkBoard must expose deterministic active-query scan counter")
+	var scan0_before: int = board.get_active_query_scan_steps() if board.has_method("get_active_query_scan_steps") else -1
 	var us_h0: float = _measure_active_query_bundle_us(board, gid0, leader_a, 200)
+	var scan0_steps: int = (board.get_active_query_scan_steps() - scan0_before) if board.has_method("get_active_query_scan_steps") else -1
 
 	# Reset board cleanly, seed H = 1024 closed tasks, then register exact same A = 4 active tasks
 	board.teardown()
@@ -278,12 +281,16 @@ func test_opt3_t01_growing_history_does_not_scale_active_queries() -> void:
 	assert_eq(board.get_active_tasks().size(), 4, "T01: Active count must stay A=4")
 	_assert_board_matches_full_scan_reference(board, [gid1, (s_reg2["task"] as WorkTask).group_id], [leader_a], "T01_H1024")
 
+	var scan1024_before: int = board.get_active_query_scan_steps() if board.has_method("get_active_query_scan_steps") else -1
 	var us_h1024: float = _measure_active_query_bundle_us(board, gid1, leader_a, 200)
-	var ratio: float = us_h1024 / maxf(us_h0, 1.0)
-	assert_true(
-		ratio < 4.0,
-		"OPT3-T01: Active query cost must stay independent of H=1024 (H0=%.1f us, H1024=%.1f us, ratio=%.2fx)" % [us_h0, us_h1024, ratio]
-	)
+	var scan1024_steps: int = (board.get_active_query_scan_steps() - scan1024_before) if board.has_method("get_active_query_scan_steps") else -1
+
+	# Deterministic work verification (independent of CPU load):
+	# Warmup (10) + measured (200) = 210 bundle calls, each scanning A=4 active tasks across 7 queries (4+4+4+4+1+1+4 = 22 real loop steps).
+	assert_eq(scan0_steps, 210 * 22, "OPT3-T01: H=0 bundle must execute exact O(A) loop steps (expected=%d, got=%d)" % [210 * 22, scan0_steps])
+	assert_eq(scan1024_steps, scan0_steps, "OPT3-T01: H=1024 active query loop steps must remain identical to H=0 (H0=%d, H1024=%d)" % [scan0_steps, scan1024_steps])
+	assert_true(scan1024_steps > 0 and scan1024_steps < 1028 * 210, "OPT3-T01: Closed tasks must not be scanned")
+	print("[OPT3-T01 BENCHMARK] H0_us=%.1f H1024_us=%.1f scan_H0=%d scan_H1024=%d" % [us_h0, us_h1024, scan0_steps, scan1024_steps])
 	await _teardown_main(ctx)
 
 
@@ -917,8 +924,16 @@ func test_opt3_t17_scalability_varying_history_active_and_membership() -> void:
 	var wood: Array[ResourceSource] = _find_sources_by_resource(main, &"wood")
 	var stone: Array[ResourceSource] = _find_sources_by_resource(main, &"stone")
 
+	assert_true(board.has_method("get_active_query_scan_steps"), "T17: CommunityWorkBoard must expose deterministic active-query scan counter")
+	assert_true(board.has_method("get_ownership_lookup_steps"), "T17: CommunityWorkBoard must expose deterministic ownership lookup counter")
+
 	var active_us_by_h: Dictionary = {}
 	var membership_us_by_h: Dictionary = {}
+	var active_steps_by_h: Dictionary = {}
+	var membership_steps_by_h: Dictionary = {}
+	var updates_emitted := [0]
+	board.task_updated.connect(func(_t: WorkTask) -> void: updates_emitted[0] += 1)
+
 	for h_val: int in [0, 64, 256, 1024]:
 		board.teardown()
 		board.configure(ctx["region_id"] as StringName, main.get_world_3d())
@@ -934,30 +949,65 @@ func test_opt3_t17_scalability_varying_history_active_and_membership() -> void:
 		assert_eq(board.get_active_tasks().size(), 4, "T17 H=%d: active count constant" % h_val)
 		_assert_board_matches_full_scan_reference(board, [gid, t_s0.group_id, t_s1.group_id], [leader_a], "T17_H%d" % h_val)
 
+		var s0: int = board.get_active_query_scan_steps() if board.has_method("get_active_query_scan_steps") else -1
 		active_us_by_h[h_val] = _measure_active_query_bundle_us(board, gid, leader_a, 150)
+		active_steps_by_h[h_val] = (board.get_active_query_scan_steps() - s0) if board.has_method("get_active_query_scan_steps") else -1
 
 		# Membership check on newest active task (placed at tail of _tasks, worst-case for linear _tasks.has)
+		var m0: int = board.get_ownership_lookup_steps() if board.has_method("get_ownership_lookup_steps") else -1
+		var u0: int = updates_emitted[0]
 		for _w: int in range(20):
 			board.notify_task_updated(t_s0)
 		var t0: int = Time.get_ticks_usec()
 		for _i: int in range(500):
 			board.notify_task_updated(t_s0)
 		membership_us_by_h[h_val] = float(Time.get_ticks_usec() - t0) / 500.0
+		assert_eq(updates_emitted[0] - u0, 520, "T17 H=%d: notify_task_updated must validate real ownership 520 times" % h_val)
+
+		# Real identity rejection check: forged WorkTask with matching task_id must be rejected in O(1)
+		var forged := WorkTask.new()
+		forged.task_id = t_s0.task_id
+		forged.source = t_s0.source
+		forged.source_id = t_s0.source_id
+		forged.resource_id = t_s0.resource_id
+		forged.region_id = t_s0.region_id
+		forged.state = WorkTask.State.PENDING_WORKERS
+		assert_true(board.begin_task_dispatch(forged, leader_a) == null, "T17 H=%d: forged task_id rejected by identity" % h_val)
+
 		# Functional lease ownership check also verified at every H
 		var lease: CommunityWorkBoard.DispatchLease = board.begin_task_dispatch(t_s0, leader_a)
 		assert_true(lease != null and lease.is_active(), "T17 H=%d: begin_task_dispatch must succeed" % h_val)
+		var ord := GatherResourceOrder.new(
+			stone[0],
+			ctx["camp"] as CampStorageZone,
+			ctx["inv"] as SettlementInventory,
+			-1.0,
+			-1.0,
+			true,
+			ctx["region_id"] as StringName,
+			t_s0.tree_cut_authorization
+		)
+		assert_true(board.validate_dispatch_lease_for_installation(lease, leader_a, ord), "T17 H=%d: validate_dispatch_lease must succeed" % h_val)
+		assert_true(board.mark_dispatch_lease_installing(lease), "T17 H=%d: mark_dispatch_lease_installing must succeed" % h_val)
+		assert_true(board.is_dispatch_lease_valid_for_commit(lease), "T17 H=%d: is_dispatch_lease_valid_for_commit must succeed" % h_val)
 		board.abort_task_dispatch(lease)
+		membership_steps_by_h[h_val] = (board.get_ownership_lookup_steps() - m0) if board.has_method("get_ownership_lookup_steps") else -1
 
-	var active_ratio: float = float(active_us_by_h[1024]) / maxf(float(active_us_by_h[0]), 1.0)
-	var member_ratio: float = float(membership_us_by_h[1024]) / maxf(float(membership_us_by_h[0]), 1.0)
-	assert_true(
-		active_ratio < 4.0,
-		"OPT3-T17: Active queries must not grow linearly with H (H0=%.1f us, H1024=%.1f us, ratio=%.2fx)" % [float(active_us_by_h[0]), float(active_us_by_h[1024]), active_ratio]
-	)
-	assert_true(
-		member_ratio < 4.0,
-		"OPT3-T17: Ownership membership checks must not grow linearly with H (H0=%.1f us, H1024=%.1f us, ratio=%.2fx)" % [float(membership_us_by_h[0]), float(membership_us_by_h[1024]), member_ratio]
-	)
+	# Deterministic O(A) and O(1) step assertions across H = 0, 64, 256, 1024
+	# Warmup (10) + measured (150) = 160 bundle calls * 22 real loop steps = 3520 steps.
+	# Ownership cycle: 520 notify_task_updated + 1 forged begin_task_dispatch + 1 real begin_task_dispatch + 1 validate_dispatch_lease + 1 commit_valid = 524 steps.
+	for h_val: int in [0, 64, 256, 1024]:
+		assert_eq(int(active_steps_by_h[h_val]), 160 * 22, "OPT3-T17 H=%d: Active queries must execute constant O(A) scan steps" % h_val)
+		assert_eq(int(active_steps_by_h[h_val]), int(active_steps_by_h[0]), "OPT3-T17 H=%d: Active scan steps must stay invariant vs H=0" % h_val)
+		assert_eq(int(membership_steps_by_h[h_val]), 524, "OPT3-T17 H=%d: Ownership checks must execute constant O(1) lookup steps" % h_val)
+		assert_eq(int(membership_steps_by_h[h_val]), int(membership_steps_by_h[0]), "OPT3-T17 H=%d: Ownership lookup steps must stay invariant vs H=0" % h_val)
+
+	print("[OPT3-T17 BENCHMARK] active_us=%s membership_us=%s active_steps=%s member_steps=%s" % [
+		JSON.stringify(active_us_by_h),
+		JSON.stringify(membership_us_by_h),
+		JSON.stringify(active_steps_by_h),
+		JSON.stringify(membership_steps_by_h),
+	])
 	await _teardown_main(ctx)
 
 

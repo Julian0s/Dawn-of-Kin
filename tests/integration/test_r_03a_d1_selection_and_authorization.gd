@@ -1710,13 +1710,15 @@ func test_r2_hv03_work_marker_lifecycle_pending_blocked_depletion_removal_and_pi
 	var input_ctrl := main.get_input_controller() as AutonomousGatherInput
 	var t1 := _find_source_by_id(main, &"wood_tree_01")
 	var t2 := _find_source_by_id(main, &"wood_tree_02")
+	var t3 := _find_source_by_id(main, &"wood_tree_03")
 	var r1 := _find_source_by_id(main, &"stone_rock_01")
 	var b1 := _find_source_by_id(main, &"food_bush_01")
 	assert_not_null(t1)
 	assert_not_null(t2)
+	assert_not_null(t3)
 	assert_not_null(r1)
 	assert_not_null(b1)
-	if t1 == null or t2 == null or r1 == null or b1 == null:
+	if t1 == null or t2 == null or t3 == null or r1 == null or b1 == null:
 		await _teardown_fixture(view)
 		return
 
@@ -1813,17 +1815,104 @@ func test_r2_hv03_work_marker_lifecycle_pending_blocked_depletion_removal_and_pi
 		assert_eq(_count_rings_on_source(t1, "AutoGatherWorkMarker_"), 1, "R2-T01: Reauthorization creates zero duplicate markers")
 		assert_eq(String(_find_work_marker(t1).get_meta(&"work_marker_state")), "active", "H-V03/R2-T01: Reauthorization restores active work marker")
 
-	# Source removal from tree closes task and leaves zero orphan markers.
+	# Source removal from tree closes tasks cleanly (both unassigned and assigned cases) and leaves zero orphan markers/leases/reservations.
+	var wait_t1_frames: int = 0
+	while task_w != null and not task_w.has_assigned_worker() and wait_t1_frames < 12:
+		await wait_process_frames(1)
+		wait_t1_frames += 1
+	assert_true(task_w != null and task_w.has_assigned_worker(), "H-V03: t1 holds 1 active worker prior to t2/t3 removal checks")
+
+	# Authorize t2 -> occupies the 2nd leader deterministically.
 	model.select_single(t2)
 	await _click_hud_button(view, hud.get_category_button(&"wood"))
-	await wait_process_frames(2)
 	var t2_task: WorkTask = board.get_active_task_for_source(t2)
+	var wait_t2_assign: int = 0
+	while (t2_task == null or not t2_task.has_assigned_worker()) and wait_t2_assign < 12:
+		await wait_process_frames(1)
+		t2_task = board.get_active_task_for_source(t2)
+		wait_t2_assign += 1
 	assert_not_null(t2_task, "H-V03: t2 task created prior to removal")
+	assert_true(t2_task != null and t2_task.has_assigned_worker(), "H-V03: t2 task has an effectively assigned worker")
 	assert_eq(_count_rings_on_source(t2, "AutoGatherWorkMarker_"), 1, "H-V03: t2 marker attached prior to removal")
-	t2.get_parent().remove_child(t2)
-	t2.queue_free()
+
+	# Case A: Authorize t3 while both leaders are busy -> PENDING_WORKERS (no assigned worker), then remove from tree.
+	model.select_single(t3)
+	await _click_hud_button(view, hud.get_category_button(&"wood"))
 	await wait_process_frames(2)
-	assert_false(t2_task.is_active(), "H-V03: Source removal closes task cleanly")
+	var t3_task: WorkTask = board.get_active_task_for_source(t3)
+	assert_not_null(t3_task, "H-V03: t3 unassigned task created prior to removal")
+	if t3_task != null:
+		assert_false(t3_task.has_assigned_worker(), "H-V03: t3 task must have NO assigned worker")
+		assert_eq(t3_task.state, WorkTask.State.PENDING_WORKERS, "H-V03: t3 task is PENDING_WORKERS")
+		assert_eq(_count_rings_on_source(t3, "AutoGatherWorkMarker_"), 1, "H-V03: t3 marker attached prior to removal")
+		var t3_cut_auth := t3_task.tree_cut_authorization
+		assert_true(t3_cut_auth != null and t3_cut_auth.is_valid_for(t3), "H-V03: t3 CutAuthorization valid before removal")
+		var t3_closed_signal := [false]
+		var on_t3_closed := func(closed_t: WorkTask) -> void:
+			if closed_t == t3_task:
+				t3_closed_signal[0] = true
+		board.task_closed.connect(on_t3_closed)
+		t3.get_parent().remove_child(t3)
+		var wait_t3_close: int = 0
+		while (t3_task.is_active() or not t3_closed_signal[0]) and wait_t3_close < 8:
+			await wait_process_frames(1)
+			wait_t3_close += 1
+		if board.task_closed.is_connected(on_t3_closed):
+			board.task_closed.disconnect(on_t3_closed)
+		assert_true(t3_closed_signal[0], "H-V03 (unassigned): Source removal emits task_closed legitimately")
+		assert_false(t3_task.is_active(), "H-V03 (unassigned): Source removal closes task cleanly")
+		assert_eq(t3_task.state, WorkTask.State.FAILED, "H-V03 (unassigned): Closed state is FAILED")
+		assert_eq(t3_task.last_reason, "invalid_source", "H-V03 (unassigned): Closure reason is invalid_source")
+		assert_false(board.get_active_tasks().has(t3_task), "H-V03 (unassigned): Absent from active index")
+		assert_true(board.get_all_tasks().has(t3_task), "H-V03 (unassigned): Preserved in history")
+		assert_true(board.get_active_task_for_source(t3) == null, "H-V03 (unassigned): Absent from active source index")
+		assert_null(t3_task.assigned_unit, "H-V03 (unassigned): No orphan assigned_unit")
+		assert_null(t3_task.assigned_order, "H-V03 (unassigned): No orphan assigned_order")
+		assert_false(board.has_pending_dispatch_lease(t3_task.task_id), "H-V03 (unassigned): No orphan DispatchLease")
+		assert_false(t3_cut_auth.is_valid_for(t3), "H-V03 (unassigned): CutAuthorization revoked")
+		assert_eq(_count_rings_on_source(t3, "AutoGatherWorkMarker_"), 0, "H-V03 (unassigned): Zero orphan markers")
+		t3.queue_free()
+
+	# Case B: Remove t2 WITH effectively assigned worker; synchronize deterministically via physics frames + task_closed with explicit bound.
+	if t2_task != null:
+		var t2_worker: Unit = t2_task.assigned_unit
+		var t2_cut_auth := t2_task.tree_cut_authorization
+		assert_not_null(t2_worker, "H-V03 (assigned): Assigned worker present prior to removal")
+		assert_true(t2.is_worker_reserved(t2_worker), "H-V03 (assigned): Worker slot reserved prior to removal")
+		assert_true(t2_cut_auth != null and t2_cut_auth.is_valid_for(t2), "H-V03 (assigned): CutAuthorization valid prior to removal")
+		var t2_closed_signal := [false]
+		var on_t2_closed := func(closed_t: WorkTask) -> void:
+			if closed_t == t2_task:
+				t2_closed_signal[0] = true
+		board.task_closed.connect(on_t2_closed)
+		t2.get_parent().remove_child(t2)
+		var wait_t2_physics: int = 0
+		while (t2_task.is_active() or not t2_closed_signal[0]) and wait_t2_physics < 12:
+			await wait_physics_frames(1)
+			wait_t2_physics += 1
+		if board.task_closed.is_connected(on_t2_closed):
+			board.task_closed.disconnect(on_t2_closed)
+		assert_true(t2_closed_signal[0], "H-V03: Source removal emits task_closed legitimately")
+		assert_false(t2_task.is_active(), "H-V03: Source removal closes task cleanly")
+		assert_eq(t2_task.state, WorkTask.State.FAILED, "H-V03 (assigned): Closed state is FAILED")
+		assert_eq(t2_task.last_reason, "invalid_source", "H-V03 (assigned): Closure reason is invalid_source")
+		assert_false(board.get_active_tasks().has(t2_task), "H-V03 (assigned): Absent from active index")
+		assert_true(board.get_all_tasks().has(t2_task), "H-V03 (assigned): Preserved in history")
+		assert_true(board.get_active_task_for_source(t2) == null, "H-V03 (assigned): Absent from active source index")
+		assert_null(t2_task.assigned_unit, "H-V03 (assigned): No orphan assigned_unit")
+		assert_null(t2_task.assigned_order, "H-V03 (assigned): No orphan assigned_order")
+		assert_false(board.has_pending_dispatch_lease(t2_task.task_id), "H-V03 (assigned): No orphan DispatchLease")
+		assert_false(t2.is_worker_reserved(t2_worker), "H-V03 (assigned): Worker slot reservation released")
+		assert_false(t2_cut_auth.is_valid_for(t2), "H-V03 (assigned): CutAuthorization revoked")
+		assert_eq(_count_rings_on_source(t2, "AutoGatherWorkMarker_"), 0, "H-V03 (assigned): Zero orphan markers")
+		t2.queue_free()
+
+	# Surviving t1 authority & reservation must remain intact across t2/t3 removals.
+	assert_true(task_w != null and task_w.is_active(), "H-V03: Surviving t1 task remains active")
+	if task_w != null:
+		assert_true(task_w.tree_cut_authorization != null and task_w.tree_cut_authorization.is_valid_for(t1), "H-V03: Surviving t1 CutAuthorization preserved")
+		if task_w.assigned_unit != null:
+			assert_true(t1.is_worker_reserved(task_w.assigned_unit), "H-V03: Surviving t1 worker reservation preserved")
 
 	await _teardown_fixture(view)
 
