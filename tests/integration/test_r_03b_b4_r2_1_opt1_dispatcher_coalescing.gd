@@ -23,6 +23,57 @@ class Stage2AAdversarialGatherOrder extends GatherResourceOrder:
 		super.cancel(movement, reason)
 
 
+func test_opt1_obs01_nested_update_before_dispatcher_listener() -> void:
+	await _verify_nested_assignment_update(true)
+
+
+func test_opt1_obs01_nested_update_after_dispatcher_listener() -> void:
+	await _verify_nested_assignment_update(false)
+
+
+func _verify_nested_assignment_update(external_first: bool) -> void:
+	var ctx := await _boot_main()
+	var main: MainScene = ctx["main"]
+	var board: CommunityWorkBoard = ctx["board"]
+	var dispatcher: CommunityTaskDispatcher = ctx["dispatcher"]
+	var source := _find_sources_by_resource(main, &"wood")[0]
+	var record := _attach_flush_recorder(dispatcher)
+	var updates: Array[WorkTask] = []
+	var requests_from_nested: Array[int] = []
+	var observer := func(task: WorkTask) -> void:
+		if task.source != source or task.state != WorkTask.State.IN_PROGRESS:
+			return
+		updates.append(task)
+		if updates.size() != 1:
+			return
+		var requests := dispatcher.get_dispatch_request_count()
+		# Independent observer requests reevaluation using the Board's real notification.
+		board.notify_task_updated(task)
+		requests_from_nested.append(dispatcher.get_dispatch_request_count() - requests)
+
+	board.task_updated.connect(observer)
+	if external_first:
+		# Reconfigure with the normal API so the Board calls the external observer first.
+		dispatcher.configure(board, ctx["cmd"], ctx["nav"], main.get_node("Units"),
+			ctx["camp"], ctx["inv"], ctx["region_id"])
+	await wait_process_frames(2)
+	var requests_before := dispatcher.get_dispatch_request_count()
+	var selection: SourceSelectionModel = ctx["source_model"]
+	var input: AutonomousGatherInput = ctx["gi"]
+	selection.add_sources([source])
+	assert_true(bool(input.authorize_selected_category(&"wood").get("ok")))
+	await wait_process_frames(5)
+
+	var task := board.get_active_task_for_source(source)
+	assert_not_null(task, "The community order was installed by the real dispatcher")
+	assert_eq(updates, [task, task], "Subscribers observe both the assignment and the nested update")
+	assert_eq(requests_from_nested, [1], "The external notification requests reevaluation before returning to its caller")
+	assert_eq(dispatcher.get_dispatch_request_count() - requests_before, 2, "Registration and the external update are the only requests")
+	assert_eq(record["assigned_per_flush"], [1, 0], "The external update gets one reevaluation without an idle cascade")
+	board.task_updated.disconnect(observer)
+	await _teardown_main(ctx)
+
+
 func before_each() -> void:
 	Engine.physics_ticks_per_second = 120
 	Engine.time_scale = 1.0
@@ -630,7 +681,7 @@ func test_opt1_t12_direct_flush_coexisting_with_deferred_callback() -> void:
 
 
 # ==============================================================================
-# OPT1-T13: Simultaneous D-05 expirations coalesce into 1 dispatch pass + D0-A04 conservation
+# OPT1-T13: D-05 expirations dispatch only productive passes and preserve stone.
 # ==============================================================================
 func test_opt1_t13_simultaneous_d05_expirations() -> void:
 	var ctx := await _boot_main(0.12)
@@ -645,6 +696,12 @@ func test_opt1_t13_simultaneous_d05_expirations() -> void:
 	var rocks := _find_sources_by_resource(main, &"stone")
 
 	var snap_stone_0 := Audit.capture(get_tree(), world, region_id, &"stone", inv)
+	var expiration_ticks: Array[int] = []
+	for leader: Unit in [leader_a, leader_b]:
+		leader.control_mode_changed.connect(func(next: int, previous: int) -> void:
+			if previous == UnitControlState.ControlMode.PERSONAL_POST_MOVE_WAIT and next == UnitControlState.ControlMode.COMMUNITY_FREE:
+				expiration_ticks.append(Engine.get_physics_frames())
+		)
 	# Put both founders into PERSONAL_POST_MOVE_WAIT simultaneously via zero-distance personal MoveOrders.
 	assert_true(leader_a.issue_personal_order(MoveOrder.new(leader_a.global_position)))
 	assert_true(leader_b.issue_personal_order(MoveOrder.new(leader_b.global_position)))
@@ -676,6 +733,9 @@ func test_opt1_t13_simultaneous_d05_expirations() -> void:
 	assert_eq(leader_b.get_control_mode(), UnitControlState.ControlMode.COMMUNITY_WORKING, "OPT1-T13: LeaderB returned to community work")
 	assert_eq(int(rec["assigned_total"]), 2, "OPT1-T13: Both workers assigned cleanly")
 	assert_true(int(rec["started"]) <= 2, "OPT1-T13: Zero idle follow-up flushes after D-05 expirations (flushes=%d)" % int(rec["started"]))
+	assert_eq(expiration_ticks.size(), 2, "OPT1-T13: Both real wait expirations were observed")
+	if expiration_ticks.size() == 2 and expiration_ticks[0] == expiration_ticks[1]:
+		assert_eq(int(rec["started"]), 1, "OPT1-T13: Expirations on the same physics tick use one pass")
 	for cnt_var: Variant in (rec["assigned_per_flush"] as Array):
 		assert_true(int(cnt_var) > 0, "OPT1-T13: Every executed flush performed real work (per_flush=%s)" % str(rec["assigned_per_flush"]))
 	var snap_stone_1 := Audit.capture(get_tree(), world, region_id, &"stone", inv)

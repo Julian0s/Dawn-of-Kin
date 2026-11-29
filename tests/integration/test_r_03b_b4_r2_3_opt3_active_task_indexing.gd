@@ -909,10 +909,45 @@ func test_opt3_t16_d2_p01_with_accumulated_history() -> void:
 	await _teardown_main(ctx)
 
 
+func test_opt3_membership_checks_only_use_identity_indexes() -> void:
+	# The counter measures calls, so an extra scan could leave T17's count unchanged.
+	# Keep this check limited to the two small predicates that implement membership.
+	var board_script := FileAccess.get_file_as_string("res://src/rts/community_work_board.gd")
+	assert_eq(_membership_statements(board_script, "_owns_task"), [
+		"if task == null:",
+		"return false",
+		"_ownership_lookup_steps += 1",
+		"return _owned_tasks_by_instance_id.get(task.get_instance_id()) == task",
+	], "Owned-task membership uses only its identity index")
+	assert_eq(_membership_statements(board_script, "_owns_active_task"), [
+		"if task == null or not task.is_active():",
+		"return false",
+		"_ownership_lookup_steps += 1",
+		"var iid: int = task.get_instance_id()",
+		"return _active_tasks_by_instance_id.get(iid) == task and _owned_tasks_by_instance_id.get(iid) == task",
+	], "Active membership uses only the active and owned identity indexes")
+
+
+func _membership_statements(script: String, method: String) -> Array[String]:
+	var statements: Array[String] = []
+	var marker := "\nfunc %s(" % method
+	var declaration := script.find(marker)
+	if declaration < 0:
+		return statements
+	var body_start := script.find("\n", declaration + marker.length()) + 1
+	var body_end := script.find("\nfunc ", body_start)
+	if body_end < 0:
+		body_end = script.length()
+	for raw: String in script.substr(body_start, body_end - body_start).split("\n"):
+		var statement := raw.strip_edges()
+		if not statement.is_empty() and not statement.begins_with("#"):
+			statements.append(statement)
+	return statements
+
+
 # ---------------------------------------------------------------------------
 # OPT3-T17: Scalability varying H (0, 64, 256, 1024) with constant active tasks
-# Validates both active query scaling AND ownership membership scaling
-# (Authentic RED before OPT-3 -> GREEN after OPT-3)
+# Validates active-query work and the number of membership invocations.
 # ---------------------------------------------------------------------------
 func test_opt3_t17_scalability_varying_history_active_and_membership() -> void:
 	var ctx: Dictionary = await _boot_main()

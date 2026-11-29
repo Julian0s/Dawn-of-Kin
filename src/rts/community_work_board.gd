@@ -90,6 +90,7 @@ var _pending_leases_by_task_id: Dictionary = {}
 var _active_leases_by_id: Dictionary = {}
 var _active_query_scan_steps: int = 0
 var _ownership_lookup_steps: int = 0
+var _emitting_assignment_update: bool = false
 
 
 func get_active_query_scan_steps() -> int:
@@ -688,12 +689,24 @@ func _matches_active_cancellation_scope(task: WorkTask, resource_id: StringName)
 	return task != null and task.is_active() and task.resource_id == resource_id and task.region_id == _region_id
 
 
-func notify_task_updated(task: WorkTask) -> void:
+func is_emitting_assignment_update() -> bool:
+	return _emitting_assignment_update
+
+
+func notify_task_updated(task: WorkTask, assignment_update: bool = false) -> void:
 	if not _owns_task(task):
 		return
 	if not task.is_active():
 		_remove_active_task(task)
+	_emit_task_updated(task, assignment_update)
+
+
+func _emit_task_updated(task: WorkTask, assignment_update: bool = false) -> void:
+	# Each synchronous emission has its own origin, even when listeners emit again.
+	var previous: bool = _emitting_assignment_update
+	_emitting_assignment_update = assignment_update
 	task_updated.emit(task)
+	_emitting_assignment_update = previous
 
 
 func reauthorize_gather_task(task: WorkTask) -> Dictionary:
@@ -814,7 +827,7 @@ func _on_source_tree_exited(sid: int) -> void:
 	if not task.has_assigned_worker():
 		close_task(task, WorkTask.State.FAILED, "invalid_source")
 	else:
-		task_updated.emit(task)
+		_emit_task_updated(task)
 
 
 func _on_source_depleted(_source: ResourceSource, sid: int) -> void:
@@ -828,7 +841,7 @@ func _on_source_depleted(_source: ResourceSource, sid: int) -> void:
 	if not task.has_assigned_worker():
 		close_task(task, WorkTask.State.FAILED, "source_depleted")
 	else:
-		task_updated.emit(task)
+		_emit_task_updated(task)
 
 
 func _on_source_worker_slot_released(_source: ResourceSource, sid: int) -> void:
@@ -837,7 +850,7 @@ func _on_source_worker_slot_released(_source: ResourceSource, sid: int) -> void:
 	var task: WorkTask = _active_by_source_id[sid] as WorkTask
 	if task == null or task.state != WorkTask.State.PENDING_WORKERS:
 		return
-	task_updated.emit(task)
+	_emit_task_updated(task)
 
 
 func _find_source_id_for_task(task: WorkTask) -> int:

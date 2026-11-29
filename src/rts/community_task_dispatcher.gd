@@ -463,6 +463,9 @@ func _on_board_task_updated(task: WorkTask) -> void:
 	if (
 		task != null
 		and _internal_assignment_notify_task == task
+		and _board != null
+		and is_instance_valid(_board)
+		and _board.is_emitting_assignment_update()
 		and _dispatching
 		and _cancelling_batch_depth == 0
 		and task.state == WorkTask.State.IN_PROGRESS
@@ -1229,7 +1232,7 @@ func _try_dispatch_unit_to_task(task: WorkTask, chosen_unit: Unit) -> bool:
 	task.state = WorkTask.State.IN_PROGRESS
 	task.last_reason = ""
 	_internal_assignment_notify_task = task
-	owner_board.notify_task_updated(task)
+	owner_board.notify_task_updated(task, true)
 	_internal_assignment_notify_task = null
 	if not _reconcile_committed_assignment_after_signal(
 		owner_board, owner_cmd, owner_epoch, task, chosen_unit, order, installed_revision, authorization

@@ -41,6 +41,203 @@ class Stage2AAdversarialGatherOrder extends GatherResourceOrder:
 		super.cancel(movement, reason)
 
 
+func test_r25_real_dispatch_preserves_individual_cargo_across_personal_move() -> void:
+	var ctx := await _boot_main(0.45)
+	var main: MainScene = ctx["main"]
+	var nav: WorldNavigation = ctx["nav"]
+	var leader: Unit = ctx["leader_a"]
+	var other: Unit = ctx["leader_b"]
+	var board: CommunityWorkBoard = ctx["board"]
+	var dispatcher: CommunityTaskDispatcher = ctx["dispatcher"]
+	var tree := _find_source(main, &"wood_tree_01")
+	var rock := _find_source(main, &"stone_rock_01")
+	var load_before_move := leader.get_carry_load()
+	assert_true(load_before_move.is_empty(), "Start with a genuinely empty individual load")
+	var world := leader.get_world_3d()
+	var region: StringName = ctx["region_id"]
+	var inventory: SettlementInventory = ctx["inv"]
+	var total_before := Audit.capture(get_tree(), world, region, &"wood", inventory)
+	var refusal: Array[Dictionary] = []
+	tree.amount_changed.connect(func(_source: ResourceSource, _remaining: int, delta: int) -> void:
+		if delta >= 0 or not refusal.is_empty():
+			return
+		var order := leader.get_current_order()
+		var revision := leader.get_order_revision()
+		var attempted := MoveOrder.new(leader.global_position)
+		var admitted := leader.issue_personal_order(attempted)
+		refusal.append({
+			"admitted": admitted,
+			"reason": leader.get_last_order_rejection_reason(),
+			"same_order": leader.get_current_order() == order,
+			"same_revision": leader.get_order_revision() == revision,
+			"reserved": tree.is_worker_reserved(leader),
+		})
+	)
+	await _authorize_wood_and_stone(ctx, tree, rock)
+	var task := board.get_active_task_for_source(tree)
+	var other_task := board.get_active_task_for_source(rock)
+	if not assert_true(task != null and other_task != null and task.assigned_unit == leader and other_task.assigned_unit == other, "Real community orders for both founders"):
+		await _teardown_main(ctx)
+		return
+	var first_order := task.assigned_order
+	var worker_revision := leader.get_order_revision()
+	var other_order := other_task.assigned_order
+	var other_revision := other.get_order_revision()
+	var authorization := task.tree_cut_authorization
+	var group_id := task.group_id
+	var task_id := task.task_id
+
+	Engine.time_scale = 3.0
+	var harvested := await _until(func() -> bool: return load_before_move.get_amount(&"wood") > 0, 1800)
+	Engine.time_scale = 1.0
+	if not assert_true(harvested, "Tree extraction committed legitimately before personal interruption"):
+		await _teardown_main(ctx)
+		return
+	assert_eq(refusal, [{
+		"admitted": false, "reason": CommandController.REASON_UNIT_TRANSACTION_LOCKED,
+		"same_order": true, "same_revision": true, "reserved": true,
+	}], "Real extraction callback proves initial refusal without changing the installed order")
+	assert_true(tree.is_worker_reserved(leader))
+	assert_eq(task.assigned_order_revision, worker_revision)
+	var amount := load_before_move.get_amount(&"wood")
+	var weight := load_before_move.get_current_weight()
+	var cargo := load_before_move.provenance_snapshot()
+	var lots: Dictionary = cargo["ledger"]["lots"]
+	assert_gt(weight, 0)
+	assert_false(lots.is_empty())
+	assert_true(load_before_move.validate_provenance())
+	var lot_quantity: int = 0
+	for lot_id: StringName in lots:
+		var lot: Dictionary = lots[lot_id]
+		assert_eq(lot["lot_id"], lot_id)
+		assert_eq(lot["unit_id"], leader.get_character_id())
+		assert_eq(lot["origin"], CarryProvenanceLedger.FREE_GATHERED)
+		assert_eq(lot["resource_id"], &"wood")
+		lot_quantity += int(lot["quantity"])
+	assert_eq(lot_quantity, amount)
+	assert_eq(weight, amount * load_before_move.get_registered_unit_weight(&"wood"))
+
+	var cargo_at_return: Array[Dictionary] = []
+	dispatcher.task_assigned.connect(func(assigned: WorkTask, worker: Unit, _order: GatherResourceOrder) -> void:
+		if assigned == task and worker == leader:
+			cargo_at_return.append(load_before_move.provenance_snapshot())
+	)
+	var release: Array[bool] = []
+	tree.worker_slot_released.connect(func(source: ResourceSource) -> void:
+		release.append(not source.is_worker_reserved(leader))
+	, CONNECT_ONE_SHOT)
+
+	var destination := nav.snap_to_navmesh(leader.global_position + Vector3(-3.8, 0.0, 2.8))
+	var selection: SelectionManager = ctx["sel"]
+	var commands: CommandController = ctx["cmd"]
+	selection.select_single(leader)
+	assert_true(commands.command_at(PickResult.from_ground(destination, Vector3.UP)))
+	var move := leader.get_current_order() as MoveOrder
+	if not assert_not_null(move, "Real move order installed"):
+		await _teardown_main(ctx)
+		return
+	assert_eq(leader.get_order_revision(), worker_revision + 1)
+	assert_eq(first_order.get_interruption_cause(), UnitOrder.InterruptionCause.PERSONAL_MOVE)
+	assert_eq(release, [true], "Tree notified exactly one actual release")
+	assert_false(tree.is_worker_reserved(leader))
+	assert_eq(load_before_move.get_amount(&"wood"), amount)
+	assert_eq(load_before_move.get_current_weight(), weight)
+	assert_eq(load_before_move.provenance_snapshot(), cargo, "Exact individual lot identities and custody after interruption")
+
+	assert_true(await _until(func() -> bool: return leader.is_personal_wait_timer_active(), 900))
+	assert_true(move.is_succeeded())
+	assert_false(tree.is_worker_reserved(leader))
+	assert_eq(load_before_move.provenance_snapshot(), cargo, "Exact cargo through D-05 at destination")
+	assert_true(await _until(func() -> bool: return not cargo_at_return.is_empty(), 600))
+	assert_eq(cargo_at_return, [cargo], "Return reacquires the task with identical cargo before further harvesting")
+	assert_eq(board.get_active_task_for_source(tree), task)
+	assert_eq(task.task_id, task_id)
+	assert_eq(task.group_id, group_id)
+	assert_eq(task.tree_cut_authorization, authorization)
+	assert_true(tree.is_worker_reserved(leader))
+	assert_eq(task.assigned_order_revision, worker_revision + 2)
+	assert_eq(other.get_current_order(), other_order)
+	assert_eq(other.get_order_revision(), other_revision)
+	assert_true(rock.is_worker_reserved(other))
+	assert_false(board.has_pending_dispatch_lease(task_id))
+	assert_false(board.has_pending_dispatch_lease(other_task.task_id))
+	assert_eq(dispatcher.get_pending_interruption_classification_count(), 0)
+	assert_true(bool(Audit.verify_conservation(total_before, Audit.capture(get_tree(), world, region, &"wood", inventory)).get("ok")))
+	await _teardown_main(ctx)
+
+
+func test_r25_real_dispatch_late_refusal_revalidates_without_disturbing_other_worker() -> void:
+	var ctx := await _boot_main()
+	var main: MainScene = ctx["main"]
+	var board: CommunityWorkBoard = ctx["board"]
+	var dispatcher: CommunityTaskDispatcher = ctx["dispatcher"]
+	var leader: Unit = ctx["leader_a"]
+	var other: Unit = ctx["leader_b"]
+	var tree := _find_source(main, &"wood_tree_01")
+	var rock := _find_source(main, &"stone_rock_01")
+	await _authorize_wood_and_stone(ctx, tree, rock)
+	var task := board.get_active_task_for_source(tree)
+	var other_task := board.get_active_task_for_source(rock)
+	if not assert_true(task != null and other_task != null and task.assigned_unit == leader and other_task.assigned_unit == other, "Both tasks dispatched through normal APIs"):
+		await _teardown_main(ctx)
+		return
+	var old_order := task.assigned_order
+	var revision := leader.get_order_revision()
+	var authorization := task.tree_cut_authorization
+	var group_id := task.group_id
+	var other_order := other_task.assigned_order
+	var other_rev := other.get_order_revision()
+	var refused := MoveOrder.new(leader.global_position)
+	var causes: Array[int] = []
+	var release_callbacks: Array[bool] = []
+	tree.worker_slot_released.connect(func(source: ResourceSource) -> void:
+		dispatcher._flush_dispatch()
+		release_callbacks.append(not source.is_worker_reserved(leader) and task.assigned_order == old_order)
+	, CONNECT_ONE_SHOT)
+	leader.order_finished.connect(func(order: UnitOrder) -> void:
+		if order == old_order:
+			causes.append(order.get_interruption_cause())
+			refused.mark_cancelled(UnitOrder.REASON_CANCELLED)
+	, CONNECT_ONE_SHOT)
+	leader.order_interruption_cause_committed.connect(func(order: UnitOrder, cause: int) -> void:
+		if order == old_order:
+			causes.append(cause)
+	)
+	assert_false(leader.issue_personal_order(refused), "Successor invalidated inside real terminal callback")
+	assert_eq(leader.get_last_order_rejection_reason(), "order_not_pending")
+	assert_eq(causes, [UnitOrder.InterruptionCause.NONE, UnitOrder.InterruptionCause.ADMIN_CANCEL])
+	assert_eq(release_callbacks, [true], "Reentrant dispatch retains the correlation while real release happens")
+	assert_eq(leader.get_order_revision(), revision + 1, "Only retirement of the predecessor advances the revision")
+	assert_null(leader.get_current_order())
+	assert_false(leader.is_personal_wait_timer_active())
+	await wait_process_frames(4)
+	assert_eq(board.get_active_task_for_source(tree), task)
+	assert_eq(task.group_id, group_id)
+	assert_eq(task.tree_cut_authorization, authorization)
+	assert_true(task.excluded_unit_ids.has(leader.get_instance_id()))
+	assert_false(tree.is_worker_reserved(leader))
+	assert_eq(other.get_current_order(), other_order)
+	assert_eq(other.get_order_revision(), other_rev)
+	assert_true(rock.is_worker_reserved(other))
+	assert_false(board.has_pending_dispatch_lease(task.task_id))
+	assert_false(board.has_pending_dispatch_lease(other_task.task_id))
+	assert_eq(dispatcher.get_pending_interruption_classification_count(), 0)
+	await _teardown_main(ctx)
+
+
+func _authorize_wood_and_stone(ctx: Dictionary, tree: ResourceSource, rock: ResourceSource) -> void:
+	var leader: Unit = ctx["leader_a"]
+	var other: Unit = ctx["leader_b"]
+	var input: AutonomousGatherInput = ctx["gi"]
+	var selection: SourceSelectionModel = ctx["source_model"]
+	leader.global_position = tree.global_position + Vector3(-2.4, 0.0, 0.0)
+	other.global_position = rock.global_position + Vector3(-2.4, 0.0, 0.0)
+	selection.add_sources([tree, rock])
+	assert_true(bool(input.authorize_selected_category(&"wood").get("ok")))
+	assert_true(bool(input.authorize_selected_category(&"stone").get("ok")))
+	await wait_process_frames(5)
+
+
 func before_each() -> void:
 	Engine.physics_ticks_per_second = 120
 	Engine.time_scale = 1.0
