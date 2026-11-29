@@ -37,6 +37,10 @@ var _internal_assignment_notify_task: WorkTask = null
 var _dispatch_request_count: int = 0
 var _deferred_flush_schedule_count: int = 0
 var _flush_execution_count: int = 0
+var _structural_eligibility_eval_count: int = 0
+var _structural_eligibility_cache_hit_count: int = 0
+var _eval_cache_invalidation_count: int = 0
+var _authority_revalidation_count: int = 0
 
 
 func get_pending_interruption_classification_count() -> int:
@@ -53,6 +57,22 @@ func get_deferred_flush_schedule_count() -> int:
 
 func get_flush_execution_count() -> int:
 	return _flush_execution_count
+
+
+func get_structural_eligibility_eval_count() -> int:
+	return _structural_eligibility_eval_count
+
+
+func get_structural_eligibility_cache_hit_count() -> int:
+	return _structural_eligibility_cache_hit_count
+
+
+func get_eval_cache_invalidation_count() -> int:
+	return _eval_cache_invalidation_count
+
+
+func get_authority_revalidation_count() -> int:
+	return _authority_revalidation_count
 
 
 func _ready() -> void:
@@ -770,12 +790,15 @@ func _flush_dispatch() -> void:
 		pending_tasks.append(task)
 
 	# Pass 2: deterministic fair group-FIFO + spatial nearest dispatch across pending tasks.
+	# Ephemeral local evaluation cache (OPT-2): lives strictly inside this flush call,
+	# never persists across frames, and is conservatively invalidated at every mutation/signal boundary.
 	if not _is_tearing_down and _config_epoch == flush_epoch and _board == flush_board and is_instance_valid(flush_board):
+		var eval_cache: Dictionary = _create_eval_cache()
 		var ordered_groups: Array[Array] = _partition_pending_tasks_by_group_fifo(pending_tasks)
 		for group_tasks: Array in ordered_groups:
 			if _is_tearing_down or _config_epoch != flush_epoch or _board != flush_board or not is_instance_valid(flush_board):
 				break
-			_dispatch_group_tasks(group_tasks, flush_epoch, flush_board)
+			_dispatch_group_tasks(group_tasks, flush_epoch, flush_board, eval_cache)
 
 	dispatch_batch_finished.emit()
 	_dispatching = false
@@ -806,7 +829,37 @@ func _partition_pending_tasks_by_group_fifo(pending_tasks: Array[WorkTask]) -> A
 	return result
 
 
-func _dispatch_group_tasks(group_tasks: Array, flush_epoch: int, flush_board: CommunityWorkBoard) -> void:
+func _create_eval_cache() -> Dictionary:
+	return {
+		"unit_structural": {},
+		"unit_temporary": {},
+		"task_structural": {},
+		"economy_busy": {},
+		"region_tx_active": {},
+		"has_units": false,
+		"units": [] as Array[Unit],
+	}
+
+
+func _invalidate_eval_cache(eval_cache: Dictionary) -> void:
+	if eval_cache.is_empty():
+		return
+	_eval_cache_invalidation_count += 1
+	(eval_cache["unit_structural"] as Dictionary).clear()
+	(eval_cache["unit_temporary"] as Dictionary).clear()
+	(eval_cache["task_structural"] as Dictionary).clear()
+	(eval_cache["economy_busy"] as Dictionary).clear()
+	(eval_cache["region_tx_active"] as Dictionary).clear()
+	eval_cache["has_units"] = false
+	(eval_cache["units"] as Array[Unit]).clear()
+
+
+func _dispatch_group_tasks(
+	group_tasks: Array,
+	flush_epoch: int,
+	flush_board: CommunityWorkBoard,
+	eval_cache: Dictionary = {}
+) -> void:
 	# Repeatedly pair the closest available (unit, pending task) inside the group so
 	# multiple workers naturally spread across distinct sources with zero starvation.
 	# Ranks eligible (task, unit) pairs by Euclidean distance before querying navigation
@@ -825,7 +878,7 @@ func _dispatch_group_tasks(group_tasks: Array, flush_epoch: int, flush_board: Co
 			break
 
 		var candidate_pairs: Array[Dictionary] = []
-		var raw_units: Array[Unit] = _collect_active_scene_units()
+		var raw_units: Array[Unit] = _get_active_scene_units_cached(eval_cache)
 		var unit_base_eligible: Dictionary = {}
 		var unit_labels: Dictionary = {}
 		var usable_tasks: Array[WorkTask] = []
@@ -833,7 +886,7 @@ func _dispatch_group_tasks(group_tasks: Array, flush_epoch: int, flush_board: Co
 		for task: WorkTask in remaining:
 			if not task.is_active() or task.state != WorkTask.State.PENDING_WORKERS:
 				continue
-			if not task.is_source_usable() or _is_economy_busy(task.source):
+			if not task.is_source_usable() or _is_economy_busy_cached(task.source, eval_cache):
 				continue
 			usable_tasks.append(task)
 
@@ -844,7 +897,7 @@ func _dispatch_group_tasks(group_tasks: Array, flush_epoch: int, flush_board: Co
 		for unit: Unit in raw_units:
 			var uid: int = unit.get_instance_id()
 			unit_labels[uid] = String(unit.get_character_id())
-			var unit_reason: String = _check_unit_base_eligibility(unit, sample_world)
+			var unit_reason: String = _check_unit_base_eligibility_cached(unit, sample_world, eval_cache)
 			unit_base_eligible[uid] = unit_reason.is_empty()
 
 		for t_idx: int in range(usable_tasks.size()):
@@ -856,9 +909,9 @@ func _dispatch_group_tasks(group_tasks: Array, flush_epoch: int, flush_board: Co
 				if same_world_as_sample:
 					if not bool(unit_base_eligible.get(uid, false)):
 						continue
-					if not _check_task_specific_eligibility(unit, task).is_empty():
+					if not _check_task_specific_eligibility_cached(unit, task, eval_cache).is_empty():
 						continue
-				elif not _check_pre_nav_eligibility(unit, task).is_empty():
+				elif not _check_pre_nav_eligibility_cached(unit, task, eval_cache).is_empty():
 					continue
 				candidate_pairs.append({
 					"dist_sq": unit.global_position.distance_squared_to(task.source.global_position),
@@ -916,19 +969,21 @@ func _dispatch_group_tasks(group_tasks: Array, flush_epoch: int, flush_board: Co
 			break
 
 		var dispatched: bool = _try_dispatch_unit_to_task(best_task, best_unit)
+		# Conservative mandatory invalidation after any dispatch attempt (order start, signals, callbacks).
+		_invalidate_eval_cache(eval_cache)
 		remaining.erase(best_task)
 		if _is_tearing_down or _config_epoch != flush_epoch or _board != flush_board or not is_instance_valid(flush_board):
 			return
 		if not dispatched and best_task.is_active() and best_task.state == WorkTask.State.PENDING_WORKERS:
 			# Fall through to final status evaluation below so this task records its wait/fail state cleanly.
-			_evaluate_unassigned_task(best_task)
+			_evaluate_unassigned_task(best_task, eval_cache)
 
 	# Any tasks in this group that did not receive a worker get their exact waiting / blocked / failed status.
 	for task: WorkTask in remaining:
 		if _is_tearing_down or _config_epoch != flush_epoch or _board != flush_board or not is_instance_valid(flush_board):
 			return
 		if task.is_active() and task.state == WorkTask.State.PENDING_WORKERS and task.assigned_unit == null:
-			_evaluate_unassigned_task(task)
+			_evaluate_unassigned_task(task, eval_cache)
 
 
 func _collect_active_scene_units() -> Array[Unit]:
@@ -943,7 +998,19 @@ func _collect_active_scene_units() -> Array[Unit]:
 	return units
 
 
+func _get_active_scene_units_cached(eval_cache: Dictionary) -> Array[Unit]:
+	if eval_cache.is_empty():
+		return _collect_active_scene_units()
+	if bool(eval_cache.get("has_units", false)):
+		return eval_cache["units"] as Array[Unit]
+	var units: Array[Unit] = _collect_active_scene_units()
+	eval_cache["units"] = units
+	eval_cache["has_units"] = true
+	return units
+
+
 func _check_unit_structural_eligibility(unit: Unit, expected_world: World3D) -> String:
+	_structural_eligibility_eval_count += 1
 	if unit == null or not is_instance_valid(unit) or not unit.is_inside_tree() or unit.is_queued_for_deletion():
 		return "invalid_unit"
 	if not UnitControlPermissions.can_be_community_worker_base(unit):
@@ -999,6 +1066,60 @@ func _check_unit_base_eligibility(unit: Unit, expected_world: World3D) -> String
 	return _check_unit_temporary_eligibility(unit)
 
 
+func _check_unit_structural_eligibility_cached(
+	unit: Unit,
+	expected_world: World3D,
+	eval_cache: Dictionary
+) -> String:
+	if (
+		eval_cache.is_empty()
+		or unit == null
+		or not is_instance_valid(unit)
+		or expected_world == null
+		or not is_instance_valid(expected_world)
+	):
+		return _check_unit_structural_eligibility(unit, expected_world)
+	var world_id: int = expected_world.get_instance_id()
+	var uid: int = unit.get_instance_id()
+	var by_world: Dictionary = eval_cache["unit_structural"] as Dictionary
+	var world_bucket: Dictionary
+	if by_world.has(world_id):
+		world_bucket = by_world[world_id] as Dictionary
+		if world_bucket.has(uid):
+			_structural_eligibility_cache_hit_count += 1
+			return String(world_bucket[uid])
+	else:
+		world_bucket = {}
+		by_world[world_id] = world_bucket
+	var reason: String = _check_unit_structural_eligibility(unit, expected_world)
+	world_bucket[uid] = reason
+	return reason
+
+
+func _check_unit_temporary_eligibility_cached(unit: Unit, eval_cache: Dictionary) -> String:
+	if eval_cache.is_empty() or unit == null or not is_instance_valid(unit):
+		return _check_unit_temporary_eligibility(unit)
+	var uid: int = unit.get_instance_id()
+	var temp_cache: Dictionary = eval_cache["unit_temporary"] as Dictionary
+	if temp_cache.has(uid):
+		return String(temp_cache[uid])
+	var reason: String = _check_unit_temporary_eligibility(unit)
+	temp_cache[uid] = reason
+	return reason
+
+
+func _check_unit_base_eligibility_cached(
+	unit: Unit,
+	expected_world: World3D,
+	eval_cache: Dictionary
+) -> String:
+	# Preserves strict §6 precedence: structural FIRST, temporary SECOND.
+	var structural: String = _check_unit_structural_eligibility_cached(unit, expected_world, eval_cache)
+	if not structural.is_empty():
+		return structural
+	return _check_unit_temporary_eligibility_cached(unit, eval_cache)
+
+
 func _try_dispatch_unit_to_task(task: WorkTask, chosen_unit: Unit) -> bool:
 	if _is_tearing_down or task == null or not task.is_active() or task.state != WorkTask.State.PENDING_WORKERS:
 		return false
@@ -1007,6 +1128,8 @@ func _try_dispatch_unit_to_task(task: WorkTask, chosen_unit: Unit) -> bool:
 	var owner_epoch: int = _config_epoch
 	if owner_board == null or not is_instance_valid(owner_board) or owner_cmd == null or not is_instance_valid(owner_cmd):
 		return false
+	# Live uncached authority boundary revalidation (OPT-2 §9: NEVER uses eval_cache).
+	_authority_revalidation_count += 1
 	if not _check_pre_nav_eligibility(chosen_unit, task).is_empty():
 		return false
 
@@ -1181,26 +1304,27 @@ func _reconcile_committed_assignment_after_signal(
 	return false
 
 
-func _evaluate_unassigned_task(task: WorkTask) -> void:
+func _evaluate_unassigned_task(task: WorkTask, eval_cache: Dictionary = {}) -> void:
 	if not task.is_active() or task.is_blocked_reauthorization() or task.assigned_unit != null:
 		return
 	if not task.is_source_usable():
 		var unusable_reason: String = "source_depleted" if (task.is_source_valid() and task.source.is_depleted()) else "invalid_source"
 		_board.close_task(task, WorkTask.State.FAILED, unusable_reason)
+		_invalidate_eval_cache(eval_cache)
 		return
 	if _world_nav == null or not is_instance_valid(_world_nav) or not _world_nav.is_navigation_ready():
-		_mark_task_waiting(task, "navigation_not_ready", "")
+		_mark_task_waiting(task, "navigation_not_ready", "", eval_cache)
 		return
 	if _use_provenance and not _economy_admission_reason.is_empty():
-		_mark_task_waiting(task, _economy_admission_reason, "")
+		_mark_task_waiting(task, _economy_admission_reason, "", eval_cache)
 		return
-	if _is_economy_busy(task.source):
-		_mark_task_waiting(task, "economy_busy", "")
+	if _is_economy_busy_cached(task.source, eval_cache):
+		_mark_task_waiting(task, "economy_busy", "", eval_cache)
 		return
 
-	var candidates: Array[Unit] = _collect_sorted_candidates(task.source.global_position)
+	var candidates: Array[Unit] = _collect_sorted_candidates(task.source.global_position, eval_cache)
 	if candidates.is_empty():
-		_mark_task_waiting(task, "no_workers", "Aguardando trabalhador disponível.")
+		_mark_task_waiting(task, "no_workers", "Aguardando trabalhador disponível.", eval_cache)
 		return
 
 	var has_temporary_wait: bool = _has_pending_classification_for_task(task)
@@ -1209,7 +1333,7 @@ func _evaluate_unassigned_task(task: WorkTask) -> void:
 	var first_reason: String = ""
 
 	for unit: Unit in candidates:
-		var pre_reason: String = _check_pre_nav_eligibility(unit, task)
+		var pre_reason: String = _check_pre_nav_eligibility_cached(unit, task, eval_cache)
 		if not pre_reason.is_empty():
 			if pre_reason == "manually_overridden":
 				excluded_count += 1
@@ -1234,42 +1358,49 @@ func _evaluate_unassigned_task(task: WorkTask) -> void:
 	if any_unreachable and not has_temporary_wait:
 		_board.close_task(task, WorkTask.State.FAILED, "source_unreachable")
 		task_feedback.emit(_unreachable_feedback(task.resource_id))
+		_invalidate_eval_cache(eval_cache)
 		return
 	if excluded_count > 0 and not has_temporary_wait:
-		_mark_task_blocked_reauthorization(task)
+		_mark_task_blocked_reauthorization(task, eval_cache)
 		return
 
 	var wait_reason: String = first_reason if not first_reason.is_empty() else "no_eligible_worker"
 	var wait_msg: String = "Aguardando trabalhador disponível." if wait_reason in ["busy", "not_idle", "personal_control_active", "no_worker_slot"] else ""
-	_mark_task_waiting(task, wait_reason, wait_msg)
+	_mark_task_waiting(task, wait_reason, wait_msg, eval_cache)
 
 
-func _mark_task_waiting(task: WorkTask, reason: String, feedback_text: String) -> void:
+func _mark_task_waiting(
+	task: WorkTask,
+	reason: String,
+	feedback_text: String,
+	eval_cache: Dictionary = {}
+) -> void:
 	var changed: bool = task.state != WorkTask.State.PENDING_WORKERS or task.last_reason != reason
 	task.state = WorkTask.State.PENDING_WORKERS
 	task.last_reason = reason
 	if changed:
+		# Check connected listeners BEFORE emitting so reentrant connect/disconnect can never bypass invalidation.
+		var had_listeners: bool = (
+			not task_waiting.get_connections().is_empty()
+			or (not feedback_text.is_empty() and not task_feedback.get_connections().is_empty())
+		)
 		task_waiting.emit(task, reason)
 		if not feedback_text.is_empty():
 			task_feedback.emit(feedback_text)
+		if had_listeners:
+			_invalidate_eval_cache(eval_cache)
 
 
-func _mark_task_blocked_reauthorization(task: WorkTask) -> void:
+func _mark_task_blocked_reauthorization(task: WorkTask, eval_cache: Dictionary = {}) -> void:
 	_board.block_for_reauthorization(task)
 	if task.is_blocked_reauthorization():
 		task_blocked.emit(task, task.last_reason)
 		task_feedback.emit("Tarefa aguardando nova autorização.")
+	_invalidate_eval_cache(eval_cache)
 
 
-func _collect_sorted_candidates(target_pos: Vector3) -> Array[Unit]:
-	var units: Array[Unit] = []
-	if _units_root == null or not is_instance_valid(_units_root):
-		return units
-	for child: Node in _units_root.get_children():
-		if child is Unit:
-			var unit: Unit = child as Unit
-			if is_instance_valid(unit) and unit.is_inside_tree() and not unit.is_queued_for_deletion():
-				units.append(unit)
+func _collect_sorted_candidates(target_pos: Vector3, eval_cache: Dictionary = {}) -> Array[Unit]:
+	var units: Array[Unit] = _get_active_scene_units_cached(eval_cache).duplicate()
 	units.sort_custom(func(a: Unit, b: Unit) -> bool:
 		var da: float = a.global_position.distance_squared_to(target_pos)
 		var db: float = b.global_position.distance_squared_to(target_pos)
@@ -1296,8 +1427,59 @@ func _check_task_structural_eligibility(unit: Unit, task: WorkTask) -> String:
 	return ""
 
 
+func _check_task_structural_eligibility_cached(
+	unit: Unit,
+	task: WorkTask,
+	eval_cache: Dictionary
+) -> String:
+	if (
+		eval_cache.is_empty()
+		or unit == null
+		or not is_instance_valid(unit)
+		or task == null
+		or task.source == null
+		or not is_instance_valid(task.source)
+	):
+		return _check_task_structural_eligibility(unit, task)
+	var def: ResourceDefinition = task.source.get_definition()
+	if def == null or not def.is_valid():
+		return _check_task_structural_eligibility(unit, task)
+	var uid: int = unit.get_instance_id()
+	var key: int = (int(task.kind) << 20) | (def.unit_weight & 0xFFFFF)
+	var by_uid: Dictionary = eval_cache["task_structural"] as Dictionary
+	var unit_bucket: Dictionary
+	if by_uid.has(uid):
+		unit_bucket = by_uid[uid] as Dictionary
+		if unit_bucket.has(key):
+			return String(unit_bucket[key])
+	else:
+		unit_bucket = {}
+		by_uid[uid] = unit_bucket
+	var reason: String = _check_task_structural_eligibility(unit, task)
+	unit_bucket[key] = reason
+	return reason
+
+
 func _check_task_specific_eligibility(unit: Unit, task: WorkTask) -> String:
 	var structural: String = _check_task_structural_eligibility(unit, task)
+	if not structural.is_empty():
+		return structural
+	var uid: int = unit.get_instance_id()
+	if task.excluded_unit_ids.has(uid):
+		return "manually_overridden"
+	if _has_pending_classification_for_task_unit(task, uid):
+		return "pending_interruption_classification"
+	if not task.source.has_worker_slot(unit):
+		return "no_worker_slot"
+	return ""
+
+
+func _check_task_specific_eligibility_cached(
+	unit: Unit,
+	task: WorkTask,
+	eval_cache: Dictionary
+) -> String:
+	var structural: String = _check_task_structural_eligibility_cached(unit, task, eval_cache)
 	if not structural.is_empty():
 		return structural
 	var uid: int = unit.get_instance_id()
@@ -1336,6 +1518,32 @@ func _check_pre_nav_eligibility(unit: Unit, task: WorkTask) -> String:
 	return ""
 
 
+func _check_pre_nav_eligibility_cached(
+	unit: Unit,
+	task: WorkTask,
+	eval_cache: Dictionary
+) -> String:
+	# Identical 4-category precedence using mutation-free ephemeral segment cache.
+	var expected_world: World3D = task.source.get_world_3d() if task.source != null else null
+	var unit_structural: String = _check_unit_structural_eligibility_cached(unit, expected_world, eval_cache)
+	if not unit_structural.is_empty():
+		return unit_structural
+	var task_structural: String = _check_task_structural_eligibility_cached(unit, task, eval_cache)
+	if not task_structural.is_empty():
+		return task_structural
+	var uid: int = unit.get_instance_id()
+	if task.excluded_unit_ids.has(uid):
+		return "manually_overridden"
+	if _has_pending_classification_for_task_unit(task, uid):
+		return "pending_interruption_classification"
+	var unit_temporary: String = _check_unit_temporary_eligibility_cached(unit, eval_cache)
+	if not unit_temporary.is_empty():
+		return unit_temporary
+	if not task.source.has_worker_slot(unit):
+		return "no_worker_slot"
+	return ""
+
+
 func _is_economy_busy(source: ResourceSource) -> bool:
 	if _use_provenance and not _economy_admission_reason.is_empty():
 		return true
@@ -1352,6 +1560,41 @@ func _is_economy_busy(source: ResourceSource) -> bool:
 		if ReservedWithdrawalCoordinator.is_region_transaction_active_readonly(world, _region_id):
 			return true
 	return false
+
+
+func _is_economy_busy_cached(source: ResourceSource, eval_cache: Dictionary) -> bool:
+	if eval_cache.is_empty() or source == null or not is_instance_valid(source):
+		return _is_economy_busy(source)
+	var sid: int = source.get_instance_id()
+	var econ_cache: Dictionary = eval_cache["economy_busy"] as Dictionary
+	if econ_cache.has(sid):
+		return bool(econ_cache[sid])
+	var busy: bool = false
+	if _use_provenance and not _economy_admission_reason.is_empty():
+		busy = true
+	elif _inventory == null or _camp_zone == null or not is_instance_valid(_camp_zone) or not _camp_zone.is_valid():
+		busy = true
+	elif _inventory.is_transaction_busy():
+		busy = true
+	elif _board != null and is_instance_valid(_board) and not _board.is_source_in_region_domain(source):
+		busy = true
+	elif _use_provenance:
+		var world: World3D = source.get_world_3d()
+		if world == null or _camp_zone.get_world_3d() != world:
+			busy = true
+		else:
+			var wid: int = world.get_instance_id()
+			var tx_cache: Dictionary = eval_cache["region_tx_active"] as Dictionary
+			var tx_active: bool
+			if tx_cache.has(wid):
+				tx_active = bool(tx_cache[wid])
+			else:
+				tx_active = ReservedWithdrawalCoordinator.is_region_transaction_active_readonly(world, _region_id)
+				tx_cache[wid] = tx_active
+			if tx_active:
+				busy = true
+	econ_cache[sid] = busy
+	return busy
 
 
 static func _has_non_free_provenance_lots(carry_load: UnitCarryLoad) -> bool:
