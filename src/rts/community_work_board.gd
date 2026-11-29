@@ -639,6 +639,26 @@ func _unit_has_pending_lease(unit: Unit) -> bool:
 	return false
 
 
+func get_selected_task_counts(sources: Array[ResourceSource], resource_id: StringName) -> Dictionary:
+	## Projects the unique sources from SourceSelectionModel for the HUD.
+	## Cancellation itself always resolves the live selection and scope again.
+	var authorized_count: int = 0
+	var blocked_count: int = 0
+	var cancellable_count: int = 0
+	var supported_resource: bool = SUPPORTED_RESOURCE_IDS.has(resource_id)
+	for source: ResourceSource in sources:
+		var task: WorkTask = get_active_task_for_source(source)
+		if task == null:
+			continue
+		if task.is_blocked_reauthorization():
+			blocked_count += 1
+		else:
+			authorized_count += 1
+		if supported_resource and _matches_active_cancellation_scope(task, resource_id) and is_source_in_region_domain(source):
+			cancellable_count += 1
+	return {"authorized": authorized_count, "blocked": blocked_count, "cancellable": cancellable_count}
+
+
 func get_cancellable_tasks_for_sources(
 	sources: Array[ResourceSource],
 	resource_id: StringName
@@ -659,14 +679,13 @@ func get_cancellable_tasks_for_sources(
 		if not is_source_in_region_domain(src):
 			continue
 		var task: WorkTask = get_active_task_for_source(src)
-		if task == null or not task.is_active():
-			continue
-		if task.resource_id != resource_id:
-			continue
-		if task.region_id != _region_id:
-			continue
-		result.append(task)
+		if _matches_active_cancellation_scope(task, resource_id):
+			result.append(task)
 	return result
+
+
+func _matches_active_cancellation_scope(task: WorkTask, resource_id: StringName) -> bool:
+	return task != null and task.is_active() and task.resource_id == resource_id and task.region_id == _region_id
 
 
 func notify_task_updated(task: WorkTask) -> void:

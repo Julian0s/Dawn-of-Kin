@@ -740,21 +740,10 @@ func _compute_category_state_and_cancel_count(
 	if _board == null or not is_instance_valid(_board):
 		return {"visual_state": STATE_AVAILABLE, "cancellable_count": 0}
 
-	var active_authorized: int = 0
-	var blocked_reauth: int = 0
-	var unassigned: int = 0
-	for src: ResourceSource in sources:
-		var task: WorkTask = _board.get_active_task_for_source(src)
-		if task == null:
-			unassigned += 1
-		elif task.is_blocked_reauthorization():
-			blocked_reauth += 1
-		else:
-			active_authorized += 1
-
-	var cancellable_count: int = 0
-	if (active_authorized + blocked_reauth) > 0:
-		cancellable_count = _board.get_cancellable_tasks_for_sources(sources, resource_id).size()
+	var counts: Dictionary = _board.get_selected_task_counts(sources, resource_id)
+	var active_authorized: int = int(counts["authorized"])
+	var blocked_reauth: int = int(counts["blocked"])
+	var unassigned: int = sources.size() - active_authorized - blocked_reauth
 
 	var visual_state: String = STATE_AVAILABLE
 	if blocked_reauth > 0 and unassigned == 0:
@@ -764,7 +753,7 @@ func _compute_category_state_and_cancel_count(
 	elif active_authorized > 0 or blocked_reauth > 0:
 		visual_state = STATE_PARTIAL
 
-	return {"visual_state": visual_state, "cancellable_count": cancellable_count}
+	return {"visual_state": visual_state, "cancellable_count": int(counts["cancellable"])}
 
 
 func _compute_category_visual_state(resource_id: StringName) -> String:
