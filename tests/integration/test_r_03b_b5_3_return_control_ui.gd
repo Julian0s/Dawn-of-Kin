@@ -697,3 +697,114 @@ func test_u05_card_and_control_fit_both_resolution_layouts() -> void:
 		_switch(main)
 		assert_eq(a.is_automatic_work_return_enabled(), not previous)
 		assert_eq(toggle.button_pressed, not previous)
+
+
+func test_b54_p03_membership_age_and_orders_agree_with_visible_control() -> void:
+	var main := await _boot_ui()
+	var unit := _leader(main)
+	var selection := main.get_selection_manager()
+	var original := unit.get_definition()
+	var control := _toggle(main)
+	var cases := [
+		["spouse", CharacterDefinition.FoundingHouseOrigin.EXTERNAL_SPOUSE, CharacterDefinition.AgeStage.ADULT, true, true],
+		["youth", CharacterDefinition.FoundingHouseOrigin.DIRECT_DESCENDANT, CharacterDefinition.AgeStage.YOUTH, true, true],
+		["child", CharacterDefinition.FoundingHouseOrigin.DIRECT_DESCENDANT, CharacterDefinition.AgeStage.CHILD, true, false],
+		["resident_child", CharacterDefinition.FoundingHouseOrigin.NONE, CharacterDefinition.AgeStage.CHILD, false, false],
+		["baby", CharacterDefinition.FoundingHouseOrigin.DIRECT_DESCENDANT, CharacterDefinition.AgeStage.BABY, false, false],
+		["resident_adult", CharacterDefinition.FoundingHouseOrigin.NONE, CharacterDefinition.AgeStage.ADULT, false, false],
+	]
+	for profile: Array in cases:
+		var definition := original.duplicate() as CharacterDefinition
+		definition.character_id = StringName("b54_" + str(profile[0]))
+		definition.age_stage = profile[2]
+		definition.founding_house_origin = profile[1]
+		if definition.founding_house_origin == CharacterDefinition.FoundingHouseOrigin.NONE:
+			definition.house_affiliation = CharacterDefinition.HouseAffiliation.COMMUNITY
+		selection.clear_selection()
+		unit.apply_definition(definition)
+		if not assert_true(definition.is_valid(), str(profile[0])):
+			continue
+		selection.select_single(unit)
+		await wait_process_frames(2)
+		var apt: bool = profile[3]
+		assert_eq(selection.is_selected(unit), definition.age_stage != CharacterDefinition.AgeStage.BABY)
+		assert_eq(control.is_visible_in_tree(), apt, str(profile[0]))
+		assert_false(unit.is_automatic_work_return_enabled())
+		assert_eq(unit.issue_personal_order(MoveOrder.new(unit.global_position)), apt, str(profile[0]))
+		assert_eq(UnitControlPermissions.can_receive_personal_order(unit, UnitControlPermissions.PersonalCommandKind.GATHER_FOOD), apt)
+		for kind: UnitControlPermissions.PersonalCommandKind in [
+			UnitControlPermissions.PersonalCommandKind.GATHER_WOOD,
+			UnitControlPermissions.PersonalCommandKind.GATHER_STONE,
+			UnitControlPermissions.PersonalCommandKind.CONSTRUCT_SITE,
+		]:
+			assert_eq(UnitControlPermissions.can_receive_personal_order(unit, kind), profile[4])
+		if apt:
+			_switch(main)
+			assert_true(control.button_pressed)
+			assert_true(unit.is_automatic_work_return_enabled())
+		else:
+			assert_false(unit.set_automatic_work_return(true))
+			assert_eq(UnitControlPermissions.can_participate_in_community_work(unit, WorkTask.Kind.GATHER_FOOD),
+				definition.age_stage != CharacterDefinition.AgeStage.BABY)
+
+
+func test_b54_t06_invalid_definition_revokes_wait_but_preserves_physical_custody() -> void:
+	var main := await _boot_ui()
+	var unit := _leader(main)
+	var definition := unit.get_definition()
+	var tree := _source(main, &"wood_tree_01")
+	tree.chop_duration_sec = 0.16
+	tree.felling_duration_sec = 0.10
+	tree.max_extract_per_operation = 1
+	tree.set_gather_cycle_timings(0.24, 0.0)
+	var nav := main.get_test_map().get_navigation()
+	unit.global_position = nav.snap_to_navmesh(tree.global_position + Vector3(-2.1, 0.0, 0.0))
+	assert_true(unit.set_automatic_work_return(true))
+	var task := _authorize(main, tree)
+	if not assert_not_null(task):
+		return
+	if not assert_true(await _until(func() -> bool: return unit.get_carry_load().get_amount(&"wood") > 0, 1000)):
+		return
+	var load := unit.get_carry_load()
+	var before := load.provenance_snapshot()
+	var weight := load.get_current_weight()
+	var stock := main.get_settlement_inventory().get_all_physical_amounts()
+	assert_true(unit.issue_personal_order(MoveOrder.new(unit.global_position)))
+	if not assert_true(unit.is_personal_wait_timer_active()):
+		return
+	var token := unit.get_personal_wait_token_id()
+	var revision := unit.get_order_revision()
+	var same_character := definition.duplicate() as CharacterDefinition
+	same_character.display_name = "Fundador em espera"
+	unit.apply_definition(same_character)
+	assert_true(unit.is_automatic_work_return_enabled(), "Valid changes for the same eligible identity retain preference")
+	assert_eq(unit.get_personal_wait_token_id(), token)
+	assert_eq(unit.get_order_revision(), revision)
+	await _select(main, unit)
+	assert_true(_toggle(main).is_visible_in_tree())
+	assert_true(_toggle(main).button_pressed)
+	var invalid := same_character.duplicate() as CharacterDefinition
+	invalid.move_speed = 0.0
+	assert_eq(invalid.character_id, definition.character_id)
+	assert_false(invalid.is_valid())
+	unit.apply_definition(invalid)
+	unit._on_personal_wait_timeout(token, revision)
+	await wait_process_frames(3)
+	assert_false(unit.is_personal_wait_timer_active())
+	assert_false(unit.is_automatic_work_return_enabled())
+	assert_false(unit.is_community_dispatch_eligible())
+	assert_false(unit.is_community_dispatch_eligible(task))
+	assert_null(unit.get_current_order())
+	assert_false(_toggle(main).is_visible_in_tree())
+	assert_eq(load.provenance_snapshot(), before)
+	assert_eq(load.get_current_weight(), weight)
+	assert_eq(main.get_settlement_inventory().get_all_physical_amounts(), stock)
+	unit.apply_definition(definition)
+	await _select(main, unit)
+	assert_true(_toggle(main).is_visible_in_tree())
+	assert_false(_toggle(main).button_pressed, "Invalid identity revoked permission and a fresh eligible entry defaults off")
+	unit._on_personal_wait_timeout(token, revision)
+	assert_false(unit.is_personal_wait_timer_active())
+	assert_false(unit.is_community_dispatch_eligible(task))
+	assert_eq(load.provenance_snapshot(), before)
+	print("B54_T06 ", JSON.stringify({"token": token, "revision": revision, "load": before, "stock": stock}))

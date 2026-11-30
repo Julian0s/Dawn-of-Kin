@@ -373,9 +373,29 @@ func test_b5_o05_failed_movement_distinguishes_started_and_never_started() -> vo
 		if not assert_eq(moving.status, UnitOrder.Status.RUNNING):
 			return
 		assert_eq(leader.get_work_continuity_resource(), &"", "An effective repositioning ends continuity")
-		leader.get_movement().stop_movement()
-		assert_true(await _until(func() -> bool: return moving.is_finished()))
+		var origin := leader.global_position
+		if not assert_true(await _until(func() -> bool: return leader.global_position.distance_to(origin) > 0.4)):
+			return
+		assert_false(moving.is_finished(), "Q06 requires real travel before congestion")
+		var direction := (moving.resolved_target - leader.global_position).slide(Vector3.UP).normalized()
+		var blocker := StaticBody3D.new()
+		blocker.collision_layer = CollisionLayers.MASK_OBSTACLES
+		blocker.collision_mask = 0
+		var shape := CollisionShape3D.new()
+		var wall := BoxShape3D.new()
+		wall.size = Vector3(12.0, 3.0, 0.32)
+		shape.shape = wall
+		blocker.add_child(shape)
+		main.get_test_map().add_child(blocker)
+		blocker.global_position = leader.global_position + direction * 0.9 + Vector3.UP
+		blocker.look_at(blocker.global_position + direction)
+		var failed := await _until(func() -> bool: return moving.is_finished(), 900)
+		blocker.queue_free()
+		await wait_physics_frames(2)
+		assert_true(failed)
 		assert_eq(moving.status, UnitOrder.Status.FAILED)
+		assert_eq(moving.failure_reason, UnitOrder.REASON_STUCK)
+		assert_gt(leader.global_position.distance_to(moving.resolved_target), 0.6)
 		assert_false(leader.is_personal_wait_timer_active())
 		assert_eq(leader.is_community_dispatch_eligible(), enabled)
 
@@ -563,9 +583,32 @@ func test_b5_c04_finishing_construction_does_not_start_another_site() -> void:
 	if not assert_true(bool(result.get("ok", false)), str(result)):
 		return
 	var next_site := result["site"] as ConstructionSite
+	var is_assembling := func() -> bool:
+		return (first.get_assembly_substate() == ConstructionSite.AssemblySubstate.ASSEMBLING
+			and first.get_consumed_amount(&"wood") > 0)
+	if not assert_true(await _until(is_assembling, 1800), "C04 requires actual assembly with work incorporated"):
+		return
+	var progress := first.get_work_progress_sec()
+	var consumed := first.get_consumed_amounts()
+	var worker_slot := first.get_assigned_builder_slot_position(leader)
+	var workers := first.get_assigned_worker_entries()
+	var reserved := inventory.get_all_reserved_amounts()
+	var next_reserved := next_site.get_reserved_in_piles_amounts()
+	assert_gt(int(consumed.get(&"wood", 0)), 0, "First site has incorporated material")
+	assert_false(worker_slot.is_empty())
+	assert_eq(first.get_worker_role(leader), ConstructionSite.WorkerRole.BUILDER)
+	assert_gt(int(next_reserved.get(&"wood", 0)) + int(next_reserved.get(&"stone", 0)), 0,
+		"Second site has independent reservations")
 	assert_true(leader.set_automatic_work_return(false))
 	assert_eq(leader.get_current_order(), construction)
 	assert_eq(leader.get_order_revision(), rev)
+	assert_eq(first.get_assigned_builder_slot_position(leader), worker_slot)
+	assert_eq(first.get_assigned_worker_entries(), workers)
+	assert_eq(first.get_consumed_amounts(), consumed)
+	assert_eq(first.get_work_progress_sec(), progress)
+	assert_eq(inventory.get_all_reserved_amounts(), reserved)
+	assert_eq(next_site.get_reserved_in_piles_amounts(), next_reserved)
+	assert_true(await _until(func() -> bool: return first.get_work_progress_sec() > progress))
 	Engine.time_scale = 3.0
 	var completed := await _until(func() -> bool: return not cm.get_completed_buildings().is_empty() and leader.get_current_order() == null, 2800)
 	Engine.time_scale = 1.0
@@ -574,6 +617,7 @@ func test_b5_c04_finishing_construction_does_not_start_another_site() -> void:
 		assert_eq(cm.get_completed_buildings()[0].building_id, site_id)
 	assert_eq(leader.get_work_continuity_resource(), &"")
 	assert_eq(next_site.get_worker_role(leader), ConstructionSite.WorkerRole.UNASSIGNED)
+	assert_eq(next_site.get_reserved_in_piles_amounts(), next_reserved)
 	assert_null(leader.get_current_order(), "Other construction needs a new command")
 
 func test_b5_c06_a_busy_source_does_not_end_the_founders_continuity() -> void:
@@ -2009,3 +2053,118 @@ func test_adv13_adv14_stock_events_preserve_manual_override_until_explicit_recov
 	assert_eq(peer.get_work_continuity_resource(), &"wood")
 	print("B52_ADV ", JSON.stringify({"case": "ADV-13/14", "before": before, "manual": manual, "explicit": explicit,
 		"settled": _adv_snapshot(main, leader, site, record)}))
+
+
+func test_b54_c03_partial_personal_delivery_preserves_residual_custody_and_context() -> void:
+	var main := await _boot()
+	var leader := _leader(main)
+	var task := await _r1_loaded_community_wood(main, leader, true)
+	if not assert_not_null(task):
+		return
+	var inventory := main.get_settlement_inventory()
+	var stock := inventory.get_physical_amount(&"wood")
+	var reserved := inventory.get_all_reserved_amounts()
+	var authorization := task.tree_cut_authorization
+	if not assert_true(await _until(func() -> bool: return leader.get_carry_load().get_amount(&"wood") >= 2)):
+		return
+	var before := _snapshot(leader, task.source)
+	var lots: Dictionary = before["provenance"]["ledger"]["lots"]
+	var lot_id: StringName = lots.keys()[0]
+	var order := DeliverToCampOrder.new(main.get_camp_storage_zone(), inventory, true,
+		main.get_construction_manager().get_region_id(), [{"lot_id": lot_id, "amount": 1}])
+	var point := leader.global_position
+	if not assert_true(leader.issue_personal_order(order)):
+		return
+	var revision := leader.get_order_revision()
+	if not assert_true(await _until(func() -> bool:
+		return leader.global_position.distance_to(point) > 0.35 and leader.get_current_order() == order
+	)):
+		return
+	assert_true(leader.set_automatic_work_return(false))
+	var during := _snapshot(leader)
+	assert_eq(during["order"], order.get_instance_id())
+	assert_eq(during["revision"], revision)
+	assert_eq(during["category"], &"wood")
+	assert_eq(during["provenance"], before["provenance"])
+	assert_eq(inventory.get_physical_amount(&"wood"), stock)
+	var discharge: Array[Dictionary] = []
+	leader.order_finished.connect(func(finished: UnitOrder) -> void:
+		if finished == order:
+			discharge.append(_snapshot(leader))
+	)
+	if not assert_true(await _until(func() -> bool: return order.is_finished(), 1600)):
+		return
+	assert_true(order.is_succeeded(), order.failure_reason)
+	assert_eq(order.last_delivered, {&"wood": 1})
+	assert_eq(order.get_delivered_trips(), 1)
+	assert_false(order.last_replayed)
+	var selected: Array = order.last_receipt.get("selected_lots", [])
+	if not assert_eq(selected.size(), 1) or not assert_eq(discharge.size(), 1):
+		return
+	var record: Dictionary = selected[0]
+	assert_eq(record["lot_id"], lot_id)
+	assert_eq(record["selected_quantity"], 1)
+	assert_eq(lots[lot_id]["unit_id"], before["unit"])
+	assert_eq(record["origin"], lots[lot_id]["origin"])
+	assert_eq(record["generation"], lots[lot_id]["generation"])
+	assert_eq(order.last_receipt["identity"]["region_id"], before["region"])
+	assert_eq(inventory.get_physical_amount(&"wood"), stock + 1)
+	assert_eq(inventory.get_all_reserved_amounts(), reserved)
+	var expected_lots := lots.duplicate(true)
+	expected_lots[lot_id]["quantity"] -= 1
+	if expected_lots[lot_id]["quantity"] == 0:
+		expected_lots.erase(lot_id)
+	assert_eq(discharge[0]["provenance"]["ledger"]["lots"], expected_lots,
+		"All residual lots retain identity, origin and unit custody")
+	assert_eq(discharge[0]["amounts"][&"wood"], int(before["amounts"][&"wood"]) - 1)
+	assert_eq(discharge[0]["category"], &"wood")
+	assert_true(await _until(func() -> bool: return task.assigned_unit == leader))
+	assert_eq(task.tree_cut_authorization, authorization)
+	assert_false(leader.is_automatic_work_return_enabled())
+	print("B54_C03 ", JSON.stringify({"before": before, "after": discharge[0], "receipt": order.last_receipt}))
+
+
+func test_b54_o06_child_personal_food_continues_only_food() -> void:
+	var main := await _boot()
+	var leader := _leader(main)
+	var child := leader.get_definition().duplicate() as CharacterDefinition
+	child.founding_house_origin = CharacterDefinition.FoundingHouseOrigin.DIRECT_DESCENDANT
+	child.age_stage = CharacterDefinition.AgeStage.CHILD
+	leader.apply_definition(child)
+	var first := _source(main, &"food_bush_01")
+	var next := _source(main, &"food_bush_02")
+	var tree := _source(main, &"wood_tree_01")
+	var rock := _source(main, &"stone_rock_01")
+	var board := main.get_community_work_board()
+	first.initial_amount = 1
+	first.max_extract_per_operation = 1
+	first.set_gather_cycle_timings(0.16, 0.0)
+	var nav := main.get_test_map().get_navigation()
+	leader.global_position = nav.snap_to_navmesh(first.global_position + Vector3(-1.8, 0.0, 0.0))
+	assert_false(leader.is_automatic_work_return_enabled())
+	_authorize(main, &"wood", [tree])
+	_authorize(main, &"stone", [rock])
+	_authorize(main, &"food", [next])
+	if not assert_true(_start_personal_gather(main, leader, first)):
+		return
+	assert_eq(leader.get_active_order_origin(), UnitOrder.OrderOrigin.PERSONAL)
+	assert_eq(leader.get_work_continuity_resource(), &"food")
+	var original := leader.get_current_order()
+	var revision := leader.get_order_revision()
+	for forbidden: ResourceSource in [tree, rock]:
+		assert_false(_start_personal_gather(main, leader, forbidden))
+		assert_eq(leader.get_current_order(), original)
+		assert_eq(leader.get_order_revision(), revision)
+	var food_task := board.get_active_task_for_source(next)
+	if not assert_not_null(food_task):
+		return
+	if not assert_true(await _until(func() -> bool: return food_task.assigned_unit == leader, 1700)):
+		return
+	assert_true(first.is_depleted())
+	assert_true(original.is_succeeded())
+	assert_eq(leader.get_work_continuity_resource(), &"food")
+	assert_false(leader.is_automatic_work_return_enabled())
+	assert_false(UnitControlPermissions.can_participate_in_community_work(leader, WorkTask.Kind.GATHER_WOOD))
+	assert_false(UnitControlPermissions.can_participate_in_community_work(leader, WorkTask.Kind.GATHER_STONE))
+	assert_null(board.get_active_task_for_source(tree).assigned_unit)
+	assert_null(board.get_active_task_for_source(rock).assigned_unit)
