@@ -51,6 +51,8 @@ func _spawn_unit(def: CharacterDefinition, node_name: String) -> Unit:
 	u.name = node_name
 	u.definition = def
 	add_test_child(u)
+	if u.has_individual_work_control():
+		u.set_automatic_work_return(true)
 	return u
 
 

@@ -15,6 +15,8 @@ const SHELTER_DEF: BuildingDefinition = preload("res://data/buildings/shelter_ba
 func _boot_main() -> Dictionary:
 	var main: MainScene = MAIN_SCENE.instantiate() as MainScene
 	add_test_child(main)
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 	var nav: WorldNavigation = main.get_test_map().get_navigation()
 	for _i: int in range(180):
 		if nav.is_navigation_ready():
@@ -497,6 +499,8 @@ func _boot_isolated_main(use_provenance: bool = true) -> Dictionary:
 	var main: MainScene = MAIN_SCENE.instantiate() as MainScene
 	main.use_provenance_economy = use_provenance
 	vp.add_child(main)
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 	var nav: WorldNavigation = main.get_test_map().get_navigation()
 	for _i: int in range(180):
 		if nav.is_navigation_ready():

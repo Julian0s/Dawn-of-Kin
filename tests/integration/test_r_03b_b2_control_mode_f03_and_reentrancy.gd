@@ -34,6 +34,8 @@ func _boot_isolated_main(use_provenance: bool = true) -> Dictionary:
 	main.automatic_cancellation_recovery = true
 	main.use_d2_2_hud = false
 	vp.add_child(main)
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 	await wait_process_frames(2)
 	await wait_physics_frames(2)
 

@@ -5,9 +5,10 @@ extends CharacterBody3D
 ## Does not read player input or compute navigation queries directly.
 
 const GROUP_SELECTABLE_UNITS: StringName = &"selectable_units"
-## Experimental provisional D-05 wait candidates (B4 human testing will evaluate 3 / 8 / 15 s).
+## Historical B4 durations retained for isolated technical fixtures.
 const EXPERIMENTAL_POST_MOVE_WAIT_OPTIONS_SEC: Array[float] = [3.0, 8.0, 15.0]
-const DEFAULT_EXPERIMENTAL_POST_MOVE_WAIT_SEC: float = 8.0
+const DEFAULT_EXPERIMENTAL_POST_MOVE_WAIT_SEC: float = 10.0
+const REASON_INDIVIDUAL_WORK_HELD: String = "individual_work_held"
 
 enum State {
 	IDLE,
@@ -20,22 +21,30 @@ signal state_changed(new_state: State, previous_state: State)
 signal order_finished(order: UnitOrder)
 signal order_interruption_cause_committed(order: UnitOrder, cause: UnitOrder.InterruptionCause)
 signal control_mode_changed(new_mode: UnitControlState.ControlMode, previous_mode: UnitControlState.ControlMode)
+signal work_policy_changed()
 
 @export var definition: CharacterDefinition = null:
 	set(value):
 		if _is_definition_mutation_locked():
 			return
-		if value == null:
-			definition = null
+		if (
+			value != null and value.is_valid() and _carry_load != null
+			and not _carry_load.is_empty() and _carry_load.is_provenance_enabled()
+			and value.character_id != _carry_load.get_provenance_unit_id()
+		):
 			return
-		if _carry_load != null and not _carry_load.set_base_capacity(value.base_carry_capacity):
+		_definition_set_seq += 1
+		var requested_seq: int = _definition_set_seq
+		if value != null and _carry_load != null and not _carry_load.set_base_capacity(value.base_carry_capacity):
+			return
+		if requested_seq != _definition_set_seq:
 			return
 		definition = value
 		if is_node_ready():
 			_sync_definition()
 
 @export var world_navigation_path: NodePath = NodePath()
-## Experimental provisional D-05 post-MoveOrder wait duration in seconds (default 8.0 s, NOT definitive).
+## D-05 R2 waits 10 simulated seconds in play. Overrides are for technical tests.
 ## Changing this value affects ONLY future waits; 0.0 is reserved as a technical timerless configuration.
 @export var personal_post_move_wait_sec: float = DEFAULT_EXPERIMENTAL_POST_MOVE_WAIT_SEC:
 	set(value):
@@ -65,6 +74,14 @@ var _last_order_rejection_reason: String = ""
 var _wait_timer: Timer = null
 var _wait_timer_callback: Callable = Callable()
 var _wait_token_id: int = 0
+var _definition_set_seq: int = 0
+var _work_policy_character_id: StringName = &""
+var _automatic_work_return: bool = false
+var _continuity_resource: StringName = &""
+var _continuity_region: StringName = &""
+var _continuity_world_id: int = 0
+var _work_policy_publish_queued: bool = false
+var _published_work_policy: Array = []
 ## A contribution follows the worker even when its active order changes sites.
 var _last_construction_work_frame: int = -1
 var _world_navigation: WorldNavigation = null
@@ -131,6 +148,7 @@ func _exit_tree() -> void:
 	_transition_seq += 1
 	_pending_transition_seq = 0
 	_cancel_personal_post_move_wait()
+	_set_work_continuity()
 	if _awaiting_interruption_cause_order != null and _awaiting_interruption_cause_order.is_finished():
 		var pending_cause_order: UnitOrder = _awaiting_interruption_cause_order
 		_commit_interruption_cause(pending_cause_order, UnitOrder.InterruptionCause.ADMIN_CANCEL)
@@ -241,7 +259,11 @@ func _is_definition_mutation_locked() -> bool:
 
 
 func _sync_definition() -> void:
-	if definition == null or _is_definition_mutation_locked():
+	if _is_definition_mutation_locked():
+		return
+	_reconcile_work_policy_for_definition()
+	if definition == null or not definition.is_valid():
+		_reconcile_active_order_after_definition_change()
 		return
 	if _carry_load != null and not _carry_load.set_base_capacity(definition.base_carry_capacity):
 		return
@@ -264,7 +286,7 @@ func _reconcile_active_order_after_definition_change() -> void:
 		return
 	if _current_order == null or not _current_order.is_active():
 		if _control_state.is_personal_post_move_wait():
-			if not UnitControlPermissions.can_receive_personal_order(self, UnitControlPermissions.PersonalCommandKind.MOVE):
+			if not is_automatic_work_return_enabled():
 				_transition_seq += 1
 				var my_def_seq: int = _transition_seq
 				_pending_transition_seq = 0
@@ -392,6 +414,128 @@ func get_personal_wait_token_id() -> int:
 	return _wait_token_id
 
 
+func has_individual_work_control() -> bool:
+	return UnitControlPermissions.can_receive_personal_order(self, UnitControlPermissions.PersonalCommandKind.MOVE)
+
+
+func is_automatic_work_return_enabled() -> bool:
+	return _automatic_work_return and has_individual_work_control()
+
+
+func set_automatic_work_return(enabled: bool) -> bool:
+	if not is_inside_tree() or _is_exiting_tree or is_queued_for_deletion() or not has_individual_work_control():
+		return false
+	if _automatic_work_return == enabled:
+		return true
+	_automatic_work_return = enabled
+	if not enabled and _control_state.is_personal_post_move_wait() and _pending_transition_seq == 0:
+		_cancel_personal_post_move_wait()
+		_control_state._apply_internal(UnitControlState.ControlMode.COMMUNITY_FREE, UnitOrder.OrderOrigin.NONE)
+		_publish_control_mode_if_changed()
+	_queue_work_policy_changed()
+	return true
+
+
+func get_work_continuity_resource() -> StringName:
+	return _continuity_resource
+
+
+func get_community_task_policy_rejection(task: WorkTask) -> String:
+	# Structural permission and explicit exclusions are checked by the caller.
+	if definition == null or definition.house_affiliation != CharacterDefinition.HouseAffiliation.FOUNDING_HOUSE:
+		return ""
+	if _automatic_work_return:
+		return ""
+	if task.resource_id == _continuity_resource and task.region_id == _continuity_region:
+		var world: World3D = get_world_3d()
+		if world != null and world.get_instance_id() == _continuity_world_id:
+			return ""
+	return REASON_INDIVIDUAL_WORK_HELD
+
+
+func _is_held_from_automatic_work(region: StringName = &"") -> bool:
+	if definition == null or definition.house_affiliation != CharacterDefinition.HouseAffiliation.FOUNDING_HOUSE:
+		return false
+	if _automatic_work_return:
+		return false
+	var world: World3D = get_world_3d()
+	return (
+		_continuity_resource == &""
+		or (region != &"" and region != _continuity_region)
+		or get_meta(&"region_id", _continuity_region) != _continuity_region
+		or world == null or world.get_instance_id() != _continuity_world_id
+	)
+
+
+func _set_work_continuity(resource: StringName = &"", region: StringName = &"") -> void:
+	var world: World3D = get_world_3d() if resource != &"" else null
+	var world_id: int = world.get_instance_id() if world != null else 0
+	if _continuity_resource == resource and _continuity_region == region and _continuity_world_id == world_id:
+		return
+	_continuity_resource = resource
+	_continuity_region = region
+	_continuity_world_id = world_id
+	_queue_work_policy_changed()
+
+
+func _end_cancelled_work_continuity(resource: StringName, region: StringName) -> void:
+	if _continuity_resource == resource and _continuity_region == region:
+		_set_work_continuity()
+
+
+func _record_committed_community_work(task: WorkTask) -> void:
+	if has_individual_work_control():
+		_set_work_continuity(task.resource_id, task.region_id)
+
+
+func _record_started_personal_work(order: UnitOrder) -> void:
+	if not has_individual_work_control() or (order.status != UnitOrder.Status.RUNNING and not order.is_succeeded()):
+		return
+	if order is MoveOrder or order is ConstructOrder:
+		_set_work_continuity()
+	elif order is GatherResourceOrder:
+		var gather := order as GatherResourceOrder
+		if is_instance_valid(gather.source):
+			var region: StringName = gather.region_id
+			if region == &"" and is_instance_valid(_world_navigation):
+				region = _world_navigation.get_region_id()
+			_set_work_continuity(gather.source.get_resource_id(), region)
+	# A personal delivery preserves any existing continuity.
+
+
+func _reconcile_work_policy_for_definition() -> void:
+	var identity: StringName = get_character_id() if has_individual_work_control() else &""
+	if identity == &"" or identity != _work_policy_character_id:
+		_automatic_work_return = false
+		_set_work_continuity()
+	elif _continuity_resource != &"" and not UnitControlPermissions.can_participate_in_community_work(
+		self, WorkTask.kind_from_resource_id(_continuity_resource)
+	):
+		_set_work_continuity()
+	_work_policy_character_id = identity
+	_queue_work_policy_changed()
+
+
+func _queue_work_policy_changed() -> void:
+	if _work_policy_publish_queued or not is_inside_tree() or _is_exiting_tree:
+		return
+	_work_policy_publish_queued = true
+	_publish_work_policy_changed.call_deferred()
+
+
+func _publish_work_policy_changed() -> void:
+	_work_policy_publish_queued = false
+	if not is_inside_tree() or _is_exiting_tree or is_queued_for_deletion():
+		return
+	var policy: Array = [
+		_work_policy_character_id, definition.age_stage if definition != null else -1,
+		_automatic_work_return, _continuity_resource, _continuity_region, _continuity_world_id,
+	]
+	if _published_work_policy != policy:
+		_published_work_policy = policy
+		work_policy_changed.emit()
+
+
 func _can_enter_personal_post_move_wait(finished_order: UnitOrder, finished_origin: UnitOrder.OrderOrigin) -> bool:
 	return (
 		finished_order is MoveOrder
@@ -401,7 +545,7 @@ func _can_enter_personal_post_move_wait(finished_order: UnitOrder, finished_orig
 		and is_inside_tree()
 		and not _is_exiting_tree
 		and not is_queued_for_deletion()
-		and UnitControlPermissions.can_receive_personal_order(self, UnitControlPermissions.PersonalCommandKind.MOVE)
+		and is_automatic_work_return_enabled()
 	)
 
 
@@ -451,7 +595,7 @@ func _on_personal_wait_timeout(event_token: int, event_revision: int) -> void:
 		return
 	if _pending_transition_seq != 0:
 		return
-	if _current_order != null:
+	if _current_order != null or not is_automatic_work_return_enabled():
 		return
 
 	_cancel_personal_post_move_wait()
@@ -459,7 +603,7 @@ func _on_personal_wait_timeout(event_token: int, event_revision: int) -> void:
 	_publish_control_mode_if_changed()
 
 
-func is_community_dispatch_eligible() -> bool:
+func is_community_dispatch_eligible(task: WorkTask = null) -> bool:
 	return (
 		is_inside_tree()
 		and not _is_exiting_tree
@@ -470,6 +614,8 @@ func is_community_dispatch_eligible() -> bool:
 		and _current_order == null
 		and _state == State.IDLE
 		and not _is_reserved_withdrawal_locked()
+		and UnitControlPermissions.can_be_community_worker_base(self)
+		and (get_community_task_policy_rejection(task).is_empty() if task != null else not _is_held_from_automatic_work())
 	)
 
 
@@ -568,15 +714,17 @@ func issue_community_order(
 	if _is_reserved_withdrawal_locked():
 		_last_order_rejection_reason = CommandController.REASON_UNIT_TRANSACTION_LOCKED
 		return false
-	if not is_community_dispatch_eligible():
-		_last_order_rejection_reason = "unit_not_community_free"
-		return false
 	if order == null or dispatch_lease == null:
 		_last_order_rejection_reason = "invalid_dispatch_lease"
 		return false
 	var board: CommunityWorkBoard = dispatch_lease.get_board()
 	if board == null or not is_instance_valid(board) or not board.is_inside_tree():
 		_last_order_rejection_reason = "invalid_dispatch_lease"
+		return false
+	var task: WorkTask = dispatch_lease.get_task()
+	if task != null and not is_community_dispatch_eligible(task):
+		var policy_reason: String = get_community_task_policy_rejection(task)
+		_last_order_rejection_reason = policy_reason if not policy_reason.is_empty() else "unit_not_community_free"
 		return false
 	if not board.validate_dispatch_lease_for_installation(dispatch_lease, self, order):
 		_last_order_rejection_reason = "invalid_dispatch_lease"
@@ -649,9 +797,10 @@ func issue_recovery_order(
 		_last_order_rejection_reason = String(id_check.get("reason", "ambiguous_unit_identity"))
 		return false
 
-	# F02 + B3 T1c: Strict T1a (COMMUNITY_FREE + IDLE), T1b (ConstructOrder on this exact CANCELLED site),
-	# or T1c (PERSONAL_POST_MOVE_WAIT + IDLE ONLY when explicit == true).
-	if _current_order != null and _current_order.is_active():
+	# F02: active recovery handoff is limited to the exact cancelled construction.
+	var from_cancelled_site: bool = _current_order != null and _current_order.is_active()
+	var continues_recovery: bool = dispatcher.is_admitting_recovery_continuation(self, order)
+	if from_cancelled_site:
 		if not (_current_order is ConstructOrder):
 			_last_order_rejection_reason = "unit_busy_for_recovery"
 			return false
@@ -675,6 +824,9 @@ func issue_recovery_order(
 	elif _control_state.get_mode() != UnitControlState.ControlMode.COMMUNITY_FREE:
 		_last_order_rejection_reason = "unit_not_idle"
 		return false
+	elif not explicit and not continues_recovery and _is_held_from_automatic_work(order.region_id):
+		_last_order_rejection_reason = REASON_INDIVIDUAL_WORK_HELD
+		return false
 
 	_last_order_rejection_reason = ""
 	var recovery_ctx: Dictionary = {
@@ -683,6 +835,7 @@ func issue_recovery_order(
 		"world": world,
 		"region_id": order.region_id,
 		"cancel_id": order.cancel_id,
+		"continuation": from_cancelled_site or continues_recovery,
 	}
 	return _install_admitted_order(order, UnitOrder.OrderOrigin.SYSTEM_RECOVERY, recovery_ctx)
 
@@ -769,7 +922,7 @@ func _finalize_order_completion(finished_order: UnitOrder, expected_rev: int) ->
 			and not _is_exiting_tree
 			and not is_queued_for_deletion()
 		):
-			if _control_state.is_personal_post_move_wait() and not UnitControlPermissions.can_receive_personal_order(self, UnitControlPermissions.PersonalCommandKind.MOVE):
+			if _control_state.is_personal_post_move_wait() and not is_automatic_work_return_enabled():
 				_cancel_personal_post_move_wait()
 				_control_state._apply_internal(UnitControlState.ControlMode.COMMUNITY_FREE, UnitOrder.OrderOrigin.NONE)
 			_publish_control_mode_if_changed()
@@ -1008,6 +1161,14 @@ func _install_admitted_order(
 			_emit_interruption_cause_committed_once(cause_target)
 		return false
 
+	# Record only real execution, after rejecting stale or superseded starts.
+	if origin == UnitOrder.OrderOrigin.PERSONAL:
+		_record_started_personal_work(order)
+	elif dispatch_lease != null and dispatch_lease.is_installing() and (
+		order.status == UnitOrder.Status.RUNNING or order.is_succeeded()
+	):
+		dispatch_lease._installed_order = order as GatherResourceOrder
+
 	# Stage 4: stabilize final state and publish control_mode_changed at most once.
 	if _pending_transition_seq == my_seq:
 		_pending_transition_seq = 0
@@ -1023,7 +1184,7 @@ func _install_admitted_order(
 			_control_state._apply_internal(UnitControlState.ControlMode.COMMUNITY_FREE, UnitOrder.OrderOrigin.NONE)
 		_set_state(State.IDLE)
 		if _has_mutation_authority(my_seq, issued_revision) and _current_order == null and _pending_transition_seq == 0:
-			if _control_state.is_personal_post_move_wait() and not UnitControlPermissions.can_receive_personal_order(self, UnitControlPermissions.PersonalCommandKind.MOVE):
+			if _control_state.is_personal_post_move_wait() and not is_automatic_work_return_enabled():
 				_cancel_personal_post_move_wait()
 				_control_state._apply_internal(UnitControlState.ControlMode.COMMUNITY_FREE, UnitOrder.OrderOrigin.NONE)
 			_publish_control_mode_if_changed()
@@ -1074,7 +1235,7 @@ func _revalidate_admitted_order_before_install(
 				return "invalid_dispatch_lease"
 			if not board.is_dispatch_lease_valid_for_commit(dispatch_lease):
 				return "invalid_dispatch_lease"
-			return ""
+			return get_community_task_policy_rejection(dispatch_lease.get_task())
 		UnitOrder.OrderOrigin.SYSTEM_RECOVERY:
 			if not UnitControlPermissions.can_perform_recovery_order(self):
 				return UnitControlPermissions.REASON_AGE_RESTRICTED_TASK
@@ -1093,6 +1254,8 @@ func _revalidate_recovery_authority_post_cancel(order: UnitOrder, recovery_ctx: 
 		return false
 	var dispatcher: CancellationRecoveryDispatcher = recovery_ctx.get("dispatcher") as CancellationRecoveryDispatcher
 	var explicit: bool = bool(recovery_ctx.get("explicit", false))
+	if not explicit and not bool(recovery_ctx.get("continuation", false)) and _is_held_from_automatic_work(rec_order.region_id):
+		return false
 	if dispatcher == null or not is_instance_valid(dispatcher) or not dispatcher.is_inside_tree():
 		return false
 	if not dispatcher.is_admitting_recovery(self, rec_order, explicit):

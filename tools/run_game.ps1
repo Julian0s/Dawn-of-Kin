@@ -44,7 +44,7 @@ if ($null -ne $PostMoveWaitSec) {
         throw "PostMoveWaitSec must be a finite number >= 0 (e.g. 3, 8, or 15)."
     }
     $waitStr = $PostMoveWaitSec.ToString([System.Globalization.CultureInfo]::InvariantCulture)
-    Write-Host "[Dawn of Kin] Experimental D-05 post-move wait: ${waitStr} s (MainScene default remains 8.0 s)" -ForegroundColor Cyan
+    Write-Host "[Dawn of Kin] Experimental D-05 post-move wait: ${waitStr} s (MainScene default is 10.0 s)" -ForegroundColor Cyan
     $userArgs += "--experimental-post-move-wait-sec=$waitStr"
 }
 if ($EnableTestPauseKey) {

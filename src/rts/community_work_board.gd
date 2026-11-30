@@ -28,6 +28,7 @@ class DispatchLease extends RefCounted:
 	var _task_kind: WorkTask.Kind = WorkTask.Kind.GATHER_WOOD
 	var _cut_authorization: GatherResourceOrder.CutAuthorization = null
 	var _expected_unit_revision: int = -1
+	var _installed_order: GatherResourceOrder = null
 	var _state: State = State.REVOKED
 
 	func get_lease_id() -> int:
@@ -114,6 +115,7 @@ func teardown() -> void:
 	for lease_var: Variant in _active_leases_by_id.values():
 		var lease: DispatchLease = lease_var as DispatchLease
 		if lease != null:
+			lease._installed_order = null
 			lease._state = DispatchLease.State.REVOKED
 	_active_leases_by_id.clear()
 	_pending_leases_by_task_id.clear()
@@ -467,7 +469,7 @@ func begin_task_dispatch(task: WorkTask, unit: Unit) -> DispatchLease:
 		return null
 	if not UnitControlPermissions.can_participate_in_community_work(unit, task.kind):
 		return null
-	if not unit.is_community_dispatch_eligible():
+	if not unit.is_community_dispatch_eligible(task):
 		return null
 	if task.excluded_unit_ids.has(unit.get_instance_id()):
 		return null
@@ -526,7 +528,7 @@ func validate_dispatch_lease_for_installation(
 		return false
 	if unit.get_order_revision() != lease._expected_unit_revision:
 		return false
-	if not unit.is_community_dispatch_eligible():
+	if not unit.is_community_dispatch_eligible(task):
 		return false
 	if order == null or order.status != UnitOrder.Status.PENDING:
 		return false
@@ -601,6 +603,18 @@ func is_dispatch_lease_valid_for_commit(lease: DispatchLease) -> bool:
 func commit_task_dispatch(lease: DispatchLease) -> bool:
 	if not is_dispatch_lease_valid_for_commit(lease):
 		return false
+	var unit: Unit = lease.get_unit()
+	var installed: GatherResourceOrder = lease._installed_order
+	if not unit.is_inside_tree() or unit.is_queued_for_deletion():
+		return false
+	# The Unit marks execution at start. A preference change after that boundary
+	# cannot revoke the order, but a change of owner, revision or lease still can.
+	if installed == null or unit.get_order_revision() != lease._expected_unit_revision + 1:
+		return false
+	if unit.get_current_order() != installed and not (unit.get_current_order() == null and installed.is_succeeded()):
+		return false
+	unit._record_committed_community_work(lease.get_task())
+	lease._installed_order = null
 	lease._state = DispatchLease.State.COMMITTED
 	if _pending_leases_by_task_id.get(lease._task_id) == lease:
 		_pending_leases_by_task_id.erase(lease._task_id)
@@ -614,6 +628,7 @@ func abort_task_dispatch(lease: DispatchLease) -> void:
 	if _active_leases_by_id.get(lease._lease_id) != lease:
 		return
 	if lease._state == DispatchLease.State.ACTIVE or lease._state == DispatchLease.State.INSTALLING:
+		lease._installed_order = null
 		lease._state = DispatchLease.State.ABORTED
 	if _pending_leases_by_task_id.get(lease._task_id) == lease:
 		_pending_leases_by_task_id.erase(lease._task_id)
@@ -628,6 +643,7 @@ func _revoke_pending_lease_for_task(task: WorkTask) -> void:
 	var lease: DispatchLease = _pending_leases_by_task_id[task.task_id] as DispatchLease
 	_pending_leases_by_task_id.erase(task.task_id)
 	if lease != null:
+		lease._installed_order = null
 		lease._state = DispatchLease.State.REVOKED
 		_active_leases_by_id.erase(lease._lease_id)
 

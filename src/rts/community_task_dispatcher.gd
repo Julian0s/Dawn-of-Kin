@@ -233,7 +233,10 @@ func cancel_tasks_for_sources(
 			"order_revision": task.assigned_order_revision,
 		})
 
+	var owner_board: CommunityWorkBoard = _board
+	var owner_epoch: int = _config_epoch
 	var cancelled_task_ids: Array[int] = []
+	var closed_by_batch: Dictionary = {}
 	var delivering_count: int = 0
 	var stopped_immediately_count: int = 0
 	var deferred_transfer_count: int = 0
@@ -246,12 +249,27 @@ func cancel_tasks_for_sources(
 	for entry: Dictionary in snapshot:
 		var task: WorkTask = entry["task"] as WorkTask
 		if task != null and task.is_active():
-			_board.close_task(task, WorkTask.State.CANCELLED, reason)
+			if _board != owner_board or _config_epoch != owner_epoch or not is_instance_valid(owner_board):
+				break
+			owner_board.close_task(task, WorkTask.State.CANCELLED, reason)
 			cancelled_task_ids.append(int(entry["task_id"]))
+			closed_by_batch[task] = true
+
+	if (
+		not cancelled_task_ids.is_empty()
+		and reason == WorkTask.REASON_PLAYER_CANCELLED
+		and _board == owner_board and _config_epoch == owner_epoch and is_instance_valid(owner_board)
+	):
+		_reconcile_cancelled_work_continuity(resource_id)
 
 	# Phase 2 (cooperative order reconciliation): reconcile only orders that still match
 	# the exact snapshot identity & revision, preserving personal/replacement orders.
 	for entry: Dictionary in snapshot:
+		if (
+			(_board != owner_board or _config_epoch != owner_epoch)
+			and not closed_by_batch.has(entry["task"])
+		):
+			continue
 		var unit: Unit = entry["unit"] as Unit
 		var snap_order: GatherResourceOrder = entry["order"] as GatherResourceOrder
 		var snap_rev: int = int(entry["order_revision"])
@@ -293,6 +311,14 @@ func cancel_tasks_for_sources(
 		"preserved_personal_orders_count": preserved_personal_orders_count,
 		"rejected_domain_count": rejected_domain_count,
 	}
+
+
+func _reconcile_cancelled_work_continuity(resource_id: StringName) -> void:
+	for task: WorkTask in _board.get_active_tasks():
+		if task.resource_id == resource_id and task.is_source_usable():
+			return
+	for unit: Unit in _collect_active_scene_units():
+		unit._end_cancelled_work_continuity(resource_id, _region_id)
 
 
 func _apply_community_cancel_to_order(unit: Unit, order: GatherResourceOrder) -> String:
@@ -354,6 +380,8 @@ func _bind_unit(unit: Unit) -> void:
 	unit.order_interruption_cause_committed.connect(on_cause_committed)
 	unit.state_changed.connect(on_state)
 	unit.control_mode_changed.connect(on_control_mode)
+	var on_policy: Callable = _on_unit_work_policy_changed.bind(unit)
+	unit.work_policy_changed.connect(on_policy)
 	unit.tree_exited.connect(on_exit)
 	_unit_callbacks[uid] = {
 		"unit_ref": weakref(unit),
@@ -361,6 +389,7 @@ func _bind_unit(unit: Unit) -> void:
 		"on_cause_committed": on_cause_committed,
 		"on_state": on_state,
 		"on_control_mode": on_control_mode,
+		"on_policy": on_policy,
 		"on_exit": on_exit,
 	}
 
@@ -384,6 +413,9 @@ func _disconnect_unit_entry(unit: Unit, entry: Dictionary) -> void:
 	var on_cause_committed: Callable = entry.get("on_cause_committed", Callable()) as Callable
 	var on_state: Callable = entry.get("on_state", Callable()) as Callable
 	var on_control_mode: Callable = entry.get("on_control_mode", Callable()) as Callable
+	var on_policy: Callable = entry.get("on_policy", Callable()) as Callable
+	if on_policy.is_valid() and unit.work_policy_changed.is_connected(on_policy):
+		unit.work_policy_changed.disconnect(on_policy)
 	var on_exit: Callable = entry.get("on_exit", Callable()) as Callable
 	if on_finished.is_valid() and unit.order_finished.is_connected(on_finished):
 		unit.order_finished.disconnect(on_finished)
@@ -520,6 +552,11 @@ func _on_unit_control_mode_changed(
 ) -> void:
 	if new_mode == UnitControlState.ControlMode.COMMUNITY_FREE:
 		_resolve_committed_pending_classifications()
+		request_dispatch()
+
+
+func _on_unit_work_policy_changed(unit: Unit) -> void:
+	if unit.is_community_dispatch_eligible():
 		request_dispatch()
 
 
@@ -950,6 +987,8 @@ func _dispatch_group_tasks(
 		for pair: Dictionary in candidate_pairs:
 			var task: WorkTask = pair["task"] as WorkTask
 			var unit: Unit = pair["unit"] as Unit
+			if not unit.get_community_task_policy_rejection(task).is_empty():
+				continue
 			var uid: int = int(pair["unit_id"])
 			var occupied: Array[Vector3]
 			if occupied_cache.has(uid):
@@ -1200,7 +1239,9 @@ func _try_dispatch_unit_to_task(task: WorkTask, chosen_unit: Unit) -> bool:
 		return false
 
 	if completed_sync and order != null and order.is_succeeded():
-		owner_board.commit_task_dispatch(lease)
+		if not owner_board.commit_task_dispatch(lease):
+			owner_board.abort_task_dispatch(lease)
+			return false
 		if not task.is_source_usable():
 			owner_board.close_task(task, WorkTask.State.COMPLETED, "")
 			if not _is_tearing_down and _config_epoch == owner_epoch and _board == owner_board:
@@ -1340,7 +1381,7 @@ func _evaluate_unassigned_task(task: WorkTask, eval_cache: Dictionary = {}) -> v
 		if not pre_reason.is_empty():
 			if pre_reason == "manually_overridden":
 				excluded_count += 1
-			elif pre_reason in ["busy", "not_idle", "personal_control_active", "pending_interruption_classification", "transaction_locked", "no_worker_slot", "reserved_or_recovery_cargo"]:
+			elif pre_reason in ["busy", "not_idle", "personal_control_active", "pending_interruption_classification", "transaction_locked", "no_worker_slot", "reserved_or_recovery_cargo", Unit.REASON_INDIVIDUAL_WORK_HELD]:
 				has_temporary_wait = true
 			if first_reason.is_empty():
 				first_reason = pre_reason
@@ -1479,6 +1520,9 @@ func _check_task_specific_eligibility(unit: Unit, task: WorkTask) -> String:
 		return "manually_overridden"
 	if _has_pending_classification_for_task_unit(task, uid):
 		return "pending_interruption_classification"
+	var policy_reason: String = unit.get_community_task_policy_rejection(task)
+	if not policy_reason.is_empty():
+		return policy_reason
 	if not task.source.has_worker_slot(unit):
 		return "no_worker_slot"
 	return ""
@@ -1497,6 +1541,9 @@ func _check_task_specific_eligibility_cached(
 		return "manually_overridden"
 	if _has_pending_classification_for_task_unit(task, uid):
 		return "pending_interruption_classification"
+	var policy_reason: String = unit.get_community_task_policy_rejection(task)
+	if not policy_reason.is_empty():
+		return policy_reason
 	if not task.source.has_worker_slot(unit):
 		return "no_worker_slot"
 	return ""
@@ -1523,6 +1570,9 @@ func _check_pre_nav_eligibility(unit: Unit, task: WorkTask) -> String:
 	var unit_temporary: String = _check_unit_temporary_eligibility(unit)
 	if not unit_temporary.is_empty():
 		return unit_temporary
+	var policy_reason: String = unit.get_community_task_policy_rejection(task)
+	if not policy_reason.is_empty():
+		return policy_reason
 	if not task.source.has_worker_slot(unit):
 		return "no_worker_slot"
 	return ""
@@ -1549,6 +1599,9 @@ func _check_pre_nav_eligibility_cached(
 	var unit_temporary: String = _check_unit_temporary_eligibility_cached(unit, eval_cache)
 	if not unit_temporary.is_empty():
 		return unit_temporary
+	var policy_reason: String = unit.get_community_task_policy_rejection(task)
+	if not policy_reason.is_empty():
+		return policy_reason
 	if not task.source.has_worker_slot(unit):
 		return "no_worker_slot"
 	return ""

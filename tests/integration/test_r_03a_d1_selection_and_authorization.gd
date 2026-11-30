@@ -20,6 +20,8 @@ func _fixture(viewport_size: Vector2i = Vector2i(1280, 720)) -> SubViewport:
 	var main := MAIN_SCENE.instantiate() as MainScene
 	view.add_child(main)
 	add_test_child(view)
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 	await wait_process_frames(4)
 	await wait_physics_frames(4)
 	var rig := main.get_node_or_null("RtsCameraRig") as RtsCameraRig

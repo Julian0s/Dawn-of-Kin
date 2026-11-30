@@ -99,6 +99,8 @@ func _boot_main(wait_sec: float = 0.12) -> Dictionary:
 	main.use_d2_2_hud = false
 	main.experimental_personal_post_move_wait_sec = wait_sec
 	vp.add_child(main)
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 	await wait_process_frames(2)
 	await wait_physics_frames(2)
 

@@ -263,6 +263,8 @@ func _boot_main(wait_sec: float = 0.16) -> Dictionary:
 	main.use_d2_2_hud = false
 	main.experimental_personal_post_move_wait_sec = wait_sec
 	vp.add_child(main)
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 	await wait_process_frames(2)
 	await wait_physics_frames(2)
 
@@ -642,10 +644,10 @@ func test_b4_d05_calibration_values_propagation_and_pause_instrument() -> void:
 	var leader_a: Unit = ctx["leader_a"] as Unit
 	var leader_b: Unit = ctx["leader_b"] as Unit
 
-	# Default 8.0 s preserved untouched on MainScene
-	assert_true(is_equal_approx(main.experimental_personal_post_move_wait_sec, 8.0), "Default MainScene wait == 8.0 s")
-	assert_true(is_equal_approx(leader_a.personal_post_move_wait_sec, 8.0))
-	assert_true(is_equal_approx(leader_b.personal_post_move_wait_sec, 8.0))
+	# D-05 R2 default reaches the existing and future units.
+	assert_true(is_equal_approx(main.experimental_personal_post_move_wait_sec, 10.0), "Default MainScene wait == 10.0 s")
+	assert_true(is_equal_approx(leader_a.personal_post_move_wait_sec, 10.0))
+	assert_true(is_equal_approx(leader_b.personal_post_move_wait_sec, 10.0))
 	assert_false(leader_a.has_personal_wait_timer(), "Zero D-05 Timer at startup")
 	assert_false(main.use_d2_2_hud, "use_d2_2_hud == false preserved")
 

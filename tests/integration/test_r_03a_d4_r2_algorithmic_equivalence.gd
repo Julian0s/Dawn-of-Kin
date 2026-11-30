@@ -55,6 +55,8 @@ func _fixture() -> SubViewport:
 	add_test_child(view)
 	var main := MAIN_SCENE.instantiate() as MainScene
 	view.add_child(main)
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 	for _i: int in range(120):
 		if main.get_test_map().get_navigation().is_navigation_ready():
 			break

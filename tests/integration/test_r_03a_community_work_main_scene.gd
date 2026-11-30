@@ -111,6 +111,8 @@ func _fixture(scene_res: PackedScene = MAIN_SCENE) -> SubViewport:
 	add_test_child(view)
 	var main := scene_res.instantiate() as MainScene
 	view.add_child(main)
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 	for _i: int in range(120):
 		if main.get_test_map().get_navigation().is_navigation_ready():
 			break
@@ -1187,6 +1189,8 @@ func test_a19_invalid_economic_admission_blocks_community_dispatch() -> void:
 	var wood_def: ResourceDefinition = load("res://data/resources/wood.tres") as ResourceDefinition
 	leader_a.get_carry_load().add_units(wood_def, 1) # Non-empty pre-admission carry triggers admission failure!
 	view.add_child(main)
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 
 	for _i: int in range(120):
 		if main.get_test_map().get_navigation().is_navigation_ready():
@@ -1788,6 +1792,8 @@ func test_r1_t03_lifecycle_signals_ensure_wired_and_reinstantiation() -> void:
 	# 3. Legitimate reinstantiation of a fresh MainScene in the same SubViewport/World3D works cleanly.
 	var main2 := MAIN_SCENE.instantiate() as MainScene
 	view.add_child(main2)
+	for founder: Unit in main2.get_units():
+		founder.set_automatic_work_return(true)
 	for _i: int in range(120):
 		if main2.get_test_map().get_navigation().is_navigation_ready():
 			break
@@ -1829,6 +1835,8 @@ func test_r1_t04_invalid_economic_admission_all_entry_vectors() -> void:
 	var wood_def: ResourceDefinition = load("res://data/resources/wood.tres") as ResourceDefinition
 	leader_a.get_carry_load().add_units(wood_def, 1) # Invalid pre-admission non-empty carry!
 	view.add_child(main)
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 	for _i: int in range(120):
 		if main.get_test_map().get_navigation().is_navigation_ready():
 			break
@@ -2517,6 +2525,8 @@ func test_r1_1_t04_full_provenance_and_storage_invariance_under_blocked_admissio
 	# Inject legacy un-admitted cargo BEFORE MainScene._ready() runs economic admission.
 	leader_a.get_carry_load().add_units(wood_def, 1)
 	view.add_child(main)
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 	for _i: int in range(120):
 		if main.get_test_map().get_navigation().is_navigation_ready():
 			break

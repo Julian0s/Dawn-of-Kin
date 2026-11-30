@@ -35,6 +35,8 @@ func _boot_isolated_main(use_provenance: bool = true) -> Dictionary:
 	main.automatic_cancellation_recovery = true
 	main.use_d2_2_hud = false
 	vp.add_child(main)
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 	await wait_process_frames(2)
 	await wait_physics_frames(2)
 
@@ -177,6 +179,7 @@ func test_b2_r2_a01_committed_interruption_cause_and_revalidation() -> void:
 
 	# --- A01-R02a: Age downgrade (ADULT -> BABY) inside order_finished ---
 	leader_a.definition = orig_def_a
+	leader_a.set_automatic_work_return(true)
 	cause_events.clear()
 	leader_a.global_position = rock.global_position + Vector3(-1.8, 0.0, 0.0)
 	var reg2a := board.register_gather_task(rock)
@@ -204,6 +207,7 @@ func test_b2_r2_a01_committed_interruption_cause_and_revalidation() -> void:
 
 	# --- A01-R02b: Supervening economic lock inside order_finished ---
 	leader_a.definition = orig_def_a
+	leader_a.set_automatic_work_return(true)
 	cause_events.clear()
 	var reg2b := board.register_gather_task(rock)
 	var task2b: WorkTask = reg2b["task"] as WorkTask

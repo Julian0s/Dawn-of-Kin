@@ -34,6 +34,8 @@ func _fixture(provenance: bool = true) -> MainScene:
 	var main := MAIN_SCENE.instantiate() as MainScene
 	main.use_provenance_economy = provenance
 	view.add_child(main)
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 	var nav := main.get_test_map().get_navigation()
 	assert_true(await _until(func() -> bool: return nav.is_navigation_ready(), 240), "MainScene navigation ready")
 	await wait_physics_frames(2)

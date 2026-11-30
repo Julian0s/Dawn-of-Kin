@@ -34,6 +34,8 @@ func _boot_main(wait_sec: float = 0.10) -> Dictionary:
 	main.use_d2_2_hud = false
 	main.experimental_personal_post_move_wait_sec = wait_sec
 	vp.add_child(main)
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 	await wait_process_frames(2)
 	await wait_physics_frames(2)
 
@@ -402,6 +404,7 @@ func test_strict_four_category_eligibility_classification_and_d4_r2_precedence()
 	)
 
 	# Put CHILD on a personal MoveOrder -> in PERSONAL_POST_MOVE_WAIT!
+	child_u.set_automatic_work_return(true)
 	child_u.personal_post_move_wait_sec = 3.0
 	assert_true(child_u.issue_personal_order(MoveOrder.new(child_u.global_position)))
 	assert_eq(child_u.get_control_mode(), UnitControlState.ControlMode.PERSONAL_POST_MOVE_WAIT)

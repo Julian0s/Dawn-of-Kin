@@ -19,6 +19,8 @@ func _boot_main() -> Dictionary:
 
 	var main: MainScene = MAIN_SCENE.instantiate() as MainScene
 	vp.add_child(main)
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 	var nav: WorldNavigation = main.get_test_map().get_navigation()
 	for _i: int in range(180):
 		if nav.is_navigation_ready():
@@ -657,10 +659,12 @@ func test_opt3_t10_dispatch_lease_full_lifecycle_under_history() -> void:
 		t1.tree_cut_authorization
 	)
 	assert_true(board.validate_dispatch_lease_for_installation(l2, leader_a, ord), "T10: l2 must validate for installation")
-	assert_true(board.mark_dispatch_lease_installing(l2), "T10: l2 must transition to INSTALLING")
+	assert_true(leader_a.issue_community_order(ord, l2), "T10: installation runs through Unit authority")
+	assert_true(l2.is_installing(), "T10: l2 must transition to INSTALLING")
 	assert_true(board.is_dispatch_lease_valid_for_commit(l2), "T10: l2 must be valid for commit")
-	assert_true(board.commit_task_dispatch(l2), "T10: l2 must commit")
+	assert_true(board.commit_task_dispatch(l2), "T10: legitimately installed l2 must commit")
 	assert_eq(l2.get_state(), CommunityWorkBoard.DispatchLease.State.COMMITTED, "T10: l2 COMMITTED")
+	leader_a.cancel_current_order()
 
 	# 3. Create -> revoke on close_task
 	var t2: WorkTask = (board.register_gather_task(wood[1])["task"]) as WorkTask

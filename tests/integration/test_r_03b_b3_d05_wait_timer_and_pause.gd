@@ -41,6 +41,8 @@ func _boot_main(wait_sec: float = 0.20) -> Dictionary:
 	main.use_d2_2_hud = false
 	main.experimental_personal_post_move_wait_sec = wait_sec
 	vp.add_child(main)
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 	await wait_process_frames(2)
 	await wait_physics_frames(2)
 
@@ -383,6 +385,7 @@ func test_f01_lifecycle_removal_definition_downgrade_and_teardown_during_wait() 
 	# 3. Restore founding house on leader_a, enter wait, then remove from tree -> timer stopped & disconnected cleanly.
 	var founder_def := _make_def(&"leader_a_restored", "Ayla", CharacterDefinition.HouseAffiliation.FOUNDING_HOUSE, CharacterDefinition.FoundingHouseOrigin.ORIGINAL_FOUNDER, CharacterDefinition.AgeStage.ADULT)
 	leader_a.apply_definition(founder_def)
+	leader_a.set_automatic_work_return(true)
 	assert_true(leader_a.issue_personal_order(MoveOrder.new(leader_a.global_position)))
 	assert_eq(leader_a.get_control_mode(), UnitControlState.ControlMode.PERSONAL_POST_MOVE_WAIT)
 	assert_true(leader_a.is_personal_wait_timer_active())

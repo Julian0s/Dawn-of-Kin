@@ -44,13 +44,15 @@ func test_real_command_controller_move_arrival_d05_wait_and_automatic_same_task_
 	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_test_child(vp)
 
-	# Use a real non-zero D-05 duration (0.35 s) preserving MainScene's 8.0 s default untouched in production.
+	# Use a real non-zero D-05 duration (0.35 s) preserving MainScene's 10.0 s default in production.
 	var main: MainScene = MAIN_SCENE.instantiate() as MainScene
 	main.use_provenance_economy = true
 	main.automatic_cancellation_recovery = true
 	main.use_d2_2_hud = false
 	main.experimental_personal_post_move_wait_sec = 0.35
 	vp.add_child(main)
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 	await wait_process_frames(2)
 	await wait_physics_frames(2)
 

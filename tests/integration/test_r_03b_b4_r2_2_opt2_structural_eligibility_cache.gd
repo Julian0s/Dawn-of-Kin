@@ -20,6 +20,8 @@ func _boot_main() -> Dictionary:
 
 	var main: MainScene = MAIN_SCENE.instantiate() as MainScene
 	vp.add_child(main)
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 	var nav: WorldNavigation = main.get_test_map().get_navigation()
 	for _i: int in range(180):
 		if nav.is_navigation_ready():

@@ -69,7 +69,7 @@ func test_unit_control_state_personal_post_move_wait_enum_and_helpers() -> void:
 
 func test_unit_experimental_wait_defaults_bounds_and_lazy_timer_invariant() -> void:
 	assert_eq(Unit.EXPERIMENTAL_POST_MOVE_WAIT_OPTIONS_SEC, [3.0, 8.0, 15.0])
-	assert_true(is_equal_approx(Unit.DEFAULT_EXPERIMENTAL_POST_MOVE_WAIT_SEC, 8.0))
+	assert_true(is_equal_approx(Unit.DEFAULT_EXPERIMENTAL_POST_MOVE_WAIT_SEC, 10.0))
 
 	var founder := _spawn_unit(LEADER_A_DEF, "FounderWaitUnit")
 	var community := _spawn_unit(
@@ -78,7 +78,7 @@ func test_unit_experimental_wait_defaults_bounds_and_lazy_timer_invariant() -> v
 	)
 	await wait_process_frames(1)
 
-	assert_true(is_equal_approx(founder.personal_post_move_wait_sec, 8.0), "Experimental provisional default must be 8.0 s")
+	assert_true(is_equal_approx(founder.personal_post_move_wait_sec, 10.0), "D-05 R2 default must be 10.0 simulated seconds")
 	assert_false(founder.has_personal_wait_timer(), "Wait timer must be lazy — absent at spawn")
 	assert_false(founder.is_personal_wait_timer_active())
 	assert_true(is_equal_approx(founder.get_personal_wait_time_left(), 0.0))

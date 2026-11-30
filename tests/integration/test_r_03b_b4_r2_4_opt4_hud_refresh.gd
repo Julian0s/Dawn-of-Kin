@@ -109,6 +109,8 @@ func test_opt4_t17_d2_p01_without_and_with_closed_history() -> void:
 
 func _verify_d2_p01(history: int) -> void:
 	var main := add_test_child(MAIN_SCENE.instantiate()) as MainScene
+	for founder: Unit in main.get_units():
+		founder.set_automatic_work_return(true)
 	var nav := main.get_test_map().get_navigation()
 	for _i: int in range(180):
 		if nav.is_navigation_ready():
