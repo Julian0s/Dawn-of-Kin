@@ -136,7 +136,10 @@ func _push_mouse_click(vp: Viewport, button: MouseButton, screen_pos: Vector2, s
 
 
 func _assert_all_controls_mouse_ignore(control: Control) -> void:
-	assert_eq(control.mouse_filter, Control.MOUSE_FILTER_IGNORE, "HUD control %s must not block mouse input" % control.name)
+	if control is CheckButton and control.name == &"AutomaticWorkReturn":
+		assert_eq(control.mouse_filter, Control.MOUSE_FILTER_STOP, "The individual switch owns only its own hitbox")
+	else:
+		assert_eq(control.mouse_filter, Control.MOUSE_FILTER_IGNORE, "HUD control %s must not block mouse input" % control.name)
 	for child: Node in control.get_children():
 		if child is Control:
 			_assert_all_controls_mouse_ignore(child as Control)

@@ -1,6 +1,6 @@
 class_name ResourceHud
 extends Control
-## Non-blocking T2.5 HUD coordinator composing SettlementStockpilePanel and SelectedUnitPanel.
+## T2.5 HUD coordinator composing SettlementStockpilePanel and SelectedUnitPanel.
 ## Connects to SelectionManager and SettlementInventory signals without per-frame polling.
 
 @onready var _stockpile_panel: SettlementStockpilePanel = $SettlementStockpilePanel
@@ -12,7 +12,8 @@ var _selection_manager: SelectionManager = null
 func _ready() -> void:
 	set_process(false)
 	set_physics_process(false)
-	HudStyle.apply_mouse_filter_ignore_recursive(self)
+	# Each panel owns its local input surfaces. The full-screen root remains transparent to input.
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
 func _exit_tree() -> void:

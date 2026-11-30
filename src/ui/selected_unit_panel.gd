@@ -10,6 +10,12 @@ enum SelectionMode {
 	MULTI,
 }
 
+enum WorkReturnDisplay {
+	HIDDEN,
+	OFF,
+	ON,
+}
+
 enum BarTier {
 	NONE,
 	NORMAL,
@@ -22,6 +28,7 @@ enum BarTier {
 @onready var _multi_summary_label: Label = $Margin/VBox/MultiSummaryLabel
 @onready var _single_content: VBoxContainer = $Margin/VBox/SingleUnitContent
 @onready var _inspection_meta_label: Label = get_node_or_null("Margin/VBox/SingleUnitContent/InspectionMetaLabel") as Label
+@onready var _work_return_toggle: CheckButton = $Margin/VBox/SingleUnitContent/AutomaticWorkReturn
 @onready var _carry_bar: ProgressBar = $Margin/VBox/SingleUnitContent/CarryBarRow/CarryProgressBar
 @onready var _percentage_label: Label = $Margin/VBox/SingleUnitContent/CarryBarRow/PercentageLabel
 @onready var _weight_label: Label = $Margin/VBox/SingleUnitContent/WeightLabel
@@ -38,6 +45,10 @@ var _last_render_key: Dictionary = {}
 var _has_rendered: bool = false
 var _apply_count: int = 0
 var _active_bar_tier: BarTier = BarTier.NONE
+var _selection_binding: int = 0
+var _work_return_pressed: Callable
+var _pressed_definition: CharacterDefinition
+var _pressed_character_id: StringName = &""
 
 var _bar_fill_normal: StyleBoxFlat = null
 var _bar_fill_high: StyleBoxFlat = null
@@ -49,6 +60,7 @@ func _ready() -> void:
 	set_physics_process(false)
 	HudStyle.apply_mouse_filter_ignore_recursive(self)
 	add_theme_stylebox_override(&"panel", HudStyle.create_panel_style())
+	_configure_work_return_toggle()
 
 	_bar_fill_normal = HudStyle.create_progress_fill_style(HudStyle.BAR_FILL_NORMAL_COLOR)
 	_bar_fill_high = HudStyle.create_progress_fill_style(HudStyle.BAR_FILL_HIGH_COLOR)
@@ -66,6 +78,108 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	unbind()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED:
+		_clear_work_return_press()
+
+
+func _configure_work_return_toggle() -> void:
+	_work_return_toggle.mouse_filter = Control.MOUSE_FILTER_STOP
+	_work_return_toggle.button_down.connect(_on_work_return_button_down)
+	_work_return_toggle.focus_exited.connect(_clear_work_return_press)
+	var normal := HudStyle.create_panel_style()
+	normal.bg_color = HudStyle.BAR_BG_COLOR
+	normal.content_margin_left = 8
+	normal.content_margin_right = 8
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.border_color = HudStyle.TEXT_SECONDARY_COLOR
+	var enabled := normal.duplicate() as StyleBoxFlat
+	enabled.bg_color = HudStyle.BAR_BG_COLOR.lerp(HudStyle.BAR_FILL_NORMAL_COLOR, 0.3)
+	enabled.border_color = HudStyle.BAR_FILL_NORMAL_COLOR
+	var enabled_hover := enabled.duplicate() as StyleBoxFlat
+	enabled_hover.border_color = HudStyle.TEXT_SECONDARY_COLOR
+	_work_return_toggle.add_theme_stylebox_override(&"normal", normal)
+	_work_return_toggle.add_theme_stylebox_override(&"hover", hover)
+	_work_return_toggle.add_theme_stylebox_override(&"pressed", enabled)
+	_work_return_toggle.add_theme_stylebox_override(&"hover_pressed", enabled_hover)
+
+
+func _can_interact_with_work_return() -> bool:
+	return (
+		is_inside_tree() and can_process() and _mode == SelectionMode.SINGLE and _selected_count == 1
+		and _work_return_toggle.is_visible_in_tree() and not _work_return_toggle.disabled
+		and _is_unit_valid(_tracked_unit) and _tracked_unit.is_inside_tree()
+		and _tracked_unit.has_individual_work_control()
+	)
+
+
+func _on_work_return_button_down() -> void:
+	_clear_work_return_press()
+	if _can_interact_with_work_return():
+		_pressed_definition = _tracked_unit.get_definition()
+		_pressed_character_id = _tracked_unit.get_character_id()
+
+
+func _clear_work_return_press() -> void:
+	_pressed_definition = null
+	_pressed_character_id = &""
+
+
+func _on_work_return_pressed(binding: int) -> void:
+	if binding != _selection_binding:
+		return
+	var unit := _tracked_unit
+	var definition := _pressed_definition
+	var character_id := _pressed_character_id
+	_clear_work_return_press()
+	if (
+		definition != null and _can_interact_with_work_return()
+		and unit.get_definition() == definition and unit.get_character_id() == character_id
+	):
+		unit.set_automatic_work_return(not unit.is_automatic_work_return_enabled())
+	_render_current()
+	# BaseButton changes its visual value before pressed. Reconcile even when the render key
+	# is identical, for example after a rejected press or an identity change during a gesture.
+	_work_return_toggle.set_pressed_no_signal(_work_return_display() == WorkReturnDisplay.ON)
+
+
+func _work_return_display() -> WorkReturnDisplay:
+	if (
+		_mode != SelectionMode.SINGLE or not _is_unit_valid(_tracked_unit)
+		or not _tracked_unit.is_inside_tree() or not _tracked_unit.has_individual_work_control()
+	):
+		return WorkReturnDisplay.HIDDEN
+	return WorkReturnDisplay.ON if _tracked_unit.is_automatic_work_return_enabled() else WorkReturnDisplay.OFF
+
+
+func _format_inspection_meta() -> String:
+	var unit := _tracked_unit
+	if (
+		unit.has_individual_work_control() and not unit.is_automatic_work_return_enabled()
+		and unit.get_control_mode() == UnitControlState.ControlMode.COMMUNITY_FREE
+		and unit.get_current_order() == null
+	):
+		var resource := unit.get_work_continuity_resource()
+		if resource.is_empty():
+			return "Aguardando ordens"
+		return "Pode continuar a coleta de %s" % HudFormatter.format_resource_label(resource).to_lower()
+	return HudFormatter.format_unit_inspection_meta(unit, _community_work_board)
+
+
+func _apply_work_return_display(display: WorkReturnDisplay) -> void:
+	var shown: bool = display != WorkReturnDisplay.HIDDEN
+	if not shown:
+		_clear_work_return_press()
+		if _work_return_toggle.is_inside_tree():
+			_work_return_toggle.release_focus()
+	_work_return_toggle.disabled = not shown
+	_work_return_toggle.visible = shown
+	_work_return_toggle.set_pressed_no_signal(display == WorkReturnDisplay.ON)
+	if shown:
+		_work_return_toggle.text = "Retorno automático · Ligado" if display == WorkReturnDisplay.ON else "Retorno automático · Desligado"
+
 
 
 func set_selected_units(selected_units: Array[Unit]) -> void:
@@ -197,6 +311,7 @@ func is_bound_to_unit(unit: Unit) -> bool:
 	return (
 		unit.state_changed.is_connected(_on_unit_state_changed)
 		and unit.control_mode_changed.is_connected(_on_unit_control_mode_changed)
+		and unit.work_policy_changed.is_connected(_on_unit_work_policy_changed)
 	)
 
 
@@ -205,6 +320,9 @@ func _bind_single_unit(unit: Unit) -> void:
 	if not _is_unit_valid(unit):
 		return
 	_tracked_unit = unit
+	_work_return_pressed = _on_work_return_pressed.bind(_selection_binding)
+	_work_return_toggle.pressed.connect(_work_return_pressed)
+	_tracked_unit.work_policy_changed.connect(_on_unit_work_policy_changed)
 	if not _tracked_unit.state_changed.is_connected(_on_unit_state_changed):
 		_tracked_unit.state_changed.connect(_on_unit_state_changed)
 	if not _tracked_unit.control_mode_changed.is_connected(_on_unit_control_mode_changed):
@@ -221,11 +339,21 @@ func _bind_single_unit(unit: Unit) -> void:
 
 
 func _unbind_tracked_unit() -> void:
+	_selection_binding += 1
+	_clear_work_return_press()
+	if _work_return_toggle != null:
+		if _work_return_pressed.is_valid() and _work_return_toggle.pressed.is_connected(_work_return_pressed):
+			_work_return_toggle.pressed.disconnect(_work_return_pressed)
+		if _work_return_toggle.is_inside_tree():
+			_work_return_toggle.release_focus()
+	_work_return_pressed = Callable()
 	if _tracked_unit != null and is_instance_valid(_tracked_unit):
 		if _tracked_unit.state_changed.is_connected(_on_unit_state_changed):
 			_tracked_unit.state_changed.disconnect(_on_unit_state_changed)
 		if _tracked_unit.control_mode_changed.is_connected(_on_unit_control_mode_changed):
 			_tracked_unit.control_mode_changed.disconnect(_on_unit_control_mode_changed)
+		if _tracked_unit.work_policy_changed.is_connected(_on_unit_work_policy_changed):
+			_tracked_unit.work_policy_changed.disconnect(_on_unit_work_policy_changed)
 		if _tracked_unit.tree_exited.is_connected(_on_tracked_unit_tree_exited):
 			_tracked_unit.tree_exited.disconnect(_on_tracked_unit_tree_exited)
 	if _tracked_carry_load != null:
@@ -261,6 +389,10 @@ func _on_unit_control_mode_changed(
 	_new_mode: UnitControlState.ControlMode,
 	_previous_mode: UnitControlState.ControlMode
 ) -> void:
+	_render_current()
+
+
+func _on_unit_work_policy_changed() -> void:
 	_render_current()
 
 
@@ -333,7 +465,8 @@ func _build_render_key() -> Dictionary:
 		"count": 1,
 		"name": HudFormatter.format_unit_name(_tracked_unit),
 		"state": HudFormatter.format_unit_state(_tracked_unit.get_state()),
-		"inspection_meta": HudFormatter.format_unit_inspection_meta(_tracked_unit, _community_work_board),
+		"inspection_meta": _format_inspection_meta(),
+		"work_return": _work_return_display(),
 		"display_pct": int(carry.get("display_percentage", 0)),
 		"fill_pct": float(carry.get("fill_percentage", 0.0)),
 		"weight": int(carry.get("current_weight", 0)),
@@ -352,6 +485,7 @@ func _apply_render_key(key: Dictionary) -> void:
 	if not is_node_ready():
 		return
 
+	_apply_work_return_display(key.get("work_return", WorkReturnDisplay.HIDDEN) as WorkReturnDisplay)
 	var mode_val: int = int(key.get("mode", SelectionMode.EMPTY))
 	if mode_val == SelectionMode.EMPTY:
 		visible = false
@@ -472,6 +606,7 @@ static func _render_keys_match(a: Dictionary, b: Dictionary) -> bool:
 		and str(a.get("name", "")) == str(b.get("name", ""))
 		and str(a.get("state", "")) == str(b.get("state", ""))
 		and str(a.get("inspection_meta", "")) == str(b.get("inspection_meta", ""))
+		and a.get("work_return", WorkReturnDisplay.HIDDEN) == b.get("work_return", WorkReturnDisplay.HIDDEN)
 		and int(a.get("display_pct", -1)) == int(b.get("display_pct", -2))
 		and is_equal_approx(float(a.get("fill_pct", -1.0)), float(b.get("fill_pct", -2.0)))
 		and int(a.get("weight", -1)) == int(b.get("weight", -2))
