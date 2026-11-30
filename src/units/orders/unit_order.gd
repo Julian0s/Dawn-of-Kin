@@ -24,6 +24,7 @@ enum InterruptionCause {
 	PERSONAL_OTHER = 2,
 	SYSTEM_RECOVERY = 3,
 	ADMIN_CANCEL = 4,
+	PERSONAL_DELIVERY = 5, # Admitted delivery preserves prior work eligibility under Q04.
 }
 
 const REASON_NONE: String = ""

@@ -666,6 +666,9 @@ func _apply_interruption_cause_classification(
 			# B0-Q05 B: Personal MoveOrder does NOT add permanent manual exclusion; preserves CutAuthorization.
 			if task.assigned_unit == null and task.state == WorkTask.State.PENDING_WORKERS:
 				task.last_reason = "personal_move_interrupted"
+		UnitOrder.InterruptionCause.PERSONAL_DELIVERY:
+			# Q04: delivery preserves continuity and leaves existing exclusions intact.
+			pass
 		UnitOrder.InterruptionCause.PERSONAL_OTHER:
 			# Productive personal redirect adds manual exclusion on the interrupted task.
 			task.excluded_unit_ids[uid] = true

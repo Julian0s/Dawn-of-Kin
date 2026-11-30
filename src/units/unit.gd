@@ -892,6 +892,8 @@ static func _interruption_cause_for(order: UnitOrder, origin: UnitOrder.OrderOri
 	if origin == UnitOrder.OrderOrigin.PERSONAL:
 		if order is MoveOrder:
 			return UnitOrder.InterruptionCause.PERSONAL_MOVE
+		if order is DeliverToCampOrder:
+			return UnitOrder.InterruptionCause.PERSONAL_DELIVERY
 		return UnitOrder.InterruptionCause.PERSONAL_OTHER
 	return UnitOrder.InterruptionCause.ADMIN_CANCEL
 
@@ -1074,7 +1076,7 @@ func _install_admitted_order(
 			return false
 
 		# Check Point 1 (B2-A01): Revalidate permissions/locks/authority immediately after cancel().
-		# Do NOT commit PERSONAL_MOVE/PERSONAL_OTHER yet: keep cause uncommitted until Check Point 2 passes.
+		# Keep the successor's cause uncommitted until Check Point 2 passes.
 		var pre_reval_reason: String = ""
 		if _transition_seq == my_seq:
 			pre_reval_reason = _revalidate_admitted_order_before_install(order, origin, recovery_ctx, dispatch_lease)
