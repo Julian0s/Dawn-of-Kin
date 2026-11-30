@@ -403,7 +403,6 @@ func _refresh_recovery() -> void:
 		_recoveries.select(ids.find(_tracking_id))
 	_recoveries.visible = ids.size() > 1
 	_panel.show()
-	_panel.reset_size()
 	_title.text = "Recuperação • %s" % result.snapshot.site_id
 	_progress.hide()
 	_workers.hide()
@@ -422,6 +421,7 @@ func _refresh_recovery() -> void:
 			snap.in_transit_remaining.get(id, 0), snap.delivered_to_camp.get(id, 0), snap.demolition_loss.get(id, 0)])
 	_materials.text = "\n".join(lines)
 	_show_recovery_status(snap)
+	_panel.reset_size()
 
 
 func _show_recovery_status(snap: Dictionary) -> void:
