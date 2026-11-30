@@ -118,6 +118,8 @@ static func _matches_cancelled_site(
 ) -> bool:
 	return (
 		is_instance_valid(order.site)
+		and order.site.is_inside_tree()
+		and order.site.get_world_3d().get_instance_id() == record.world_instance_id
 		and order.site.site_id == record.site_id
 		and order.site.get_generation() == record.generation
 		and record.visual_site != null and record.visual_site.get_ref() == order.site
@@ -145,7 +147,7 @@ func _assign(
 	if current is RecoveryOrder:
 		return current.cancel_id == cancel_id and current.is_active()
 	if current != null and current.is_active():
-		if not current is ConstructOrder or not is_instance_valid(current.site) or current.site.site_id != record.site_id or current.site.get_site_state() != ConstructionSite.SiteState.CANCELLED:
+		if not current is ConstructOrder or not _matches_cancelled_site(current as ConstructOrder, record):
 			return false
 	var site_handoff: bool = (
 		construction != null
@@ -216,8 +218,7 @@ func _on_order_finished(order: UnitOrder, uid: StringName) -> void:
 		order is RecoveryOrder and order.status == UnitOrder.Status.FAILED and not entry.manual
 		and is_instance_valid(unit) and entry.revision == unit.get_order_revision()
 	)
-	if is_instance_valid(unit):
-		entry.revision = unit.get_order_revision()
+	# Keep the revision recorded when this order was admitted, even if a listener already installed a successor.
 	notify_progress(entry.cancel_id)
 
 
@@ -233,7 +234,7 @@ func _on_safe_event() -> void:
 		var entry: Dictionary = _entries[uid]
 		if entry.order is RecoveryOrder:
 			entry.order.wake_up()
-		elif not entry.manual:
+		elif entry.get("technical_retry", false) and not entry.manual:
 			_pending.append({"cancel_id": entry.cancel_id, "unit_id": uid, "revision": entry.revision})
 	_queue_flush()
 

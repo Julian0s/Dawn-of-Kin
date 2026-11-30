@@ -242,6 +242,12 @@ func cancel_tasks_for_sources(
 	var deferred_transfer_count: int = 0
 	var preserved_personal_orders_count: int = 0
 
+	var continuity_snapshot: Dictionary[Unit, int] = {}
+	if reason == WorkTask.REASON_PLAYER_CANCELLED:
+		for unit: Unit in _collect_active_scene_units():
+			if unit.get_work_continuity_resource() == resource_id:
+				continuity_snapshot[unit] = unit.get_work_continuity_order_revision()
+
 	_cancelling_batch_depth += 1
 
 	# Phase 1 (board-first): close tasks as CANCELLED before touching any worker order so
@@ -260,7 +266,7 @@ func cancel_tasks_for_sources(
 		and reason == WorkTask.REASON_PLAYER_CANCELLED
 		and _board == owner_board and _config_epoch == owner_epoch and is_instance_valid(owner_board)
 	):
-		_reconcile_cancelled_work_continuity(resource_id)
+		_reconcile_cancelled_work_continuity(resource_id, continuity_snapshot)
 
 	# Phase 2 (cooperative order reconciliation): reconcile only orders that still match
 	# the exact snapshot identity & revision, preserving personal/replacement orders.
@@ -313,12 +319,15 @@ func cancel_tasks_for_sources(
 	}
 
 
-func _reconcile_cancelled_work_continuity(resource_id: StringName) -> void:
+func _reconcile_cancelled_work_continuity(resource_id: StringName, continuity_snapshot: Dictionary[Unit, int]) -> void:
+	if continuity_snapshot.is_empty():
+		return
 	for task: WorkTask in _board.get_active_tasks():
 		if task.resource_id == resource_id and task.is_source_usable():
 			return
-	for unit: Unit in _collect_active_scene_units():
-		unit._end_cancelled_work_continuity(resource_id, _region_id)
+	for unit: Unit in continuity_snapshot:
+		if is_instance_valid(unit) and unit.get_parent() == _units_root and not unit.is_queued_for_deletion():
+			unit._end_cancelled_work_continuity(resource_id, _region_id, continuity_snapshot[unit])
 
 
 func _apply_community_cancel_to_order(unit: Unit, order: GatherResourceOrder) -> String:

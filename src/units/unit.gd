@@ -80,6 +80,7 @@ var _automatic_work_return: bool = false
 var _continuity_resource: StringName = &""
 var _continuity_region: StringName = &""
 var _continuity_world_id: int = 0
+var _continuity_order_revision: int = -1
 var _work_policy_publish_queued: bool = false
 var _published_work_policy: Array = []
 ## A contribution follows the worker even when its active order changes sites.
@@ -478,13 +479,18 @@ func _set_work_continuity(resource: StringName = &"", region: StringName = &"") 
 	_queue_work_policy_changed()
 
 
-func _end_cancelled_work_continuity(resource: StringName, region: StringName) -> void:
-	if _continuity_resource == resource and _continuity_region == region:
+func get_work_continuity_order_revision() -> int:
+	return _continuity_order_revision
+
+
+func _end_cancelled_work_continuity(resource: StringName, region: StringName, expected_revision: int) -> void:
+	if _continuity_order_revision == expected_revision and _continuity_resource == resource and _continuity_region == region:
 		_set_work_continuity()
 
 
 func _record_committed_community_work(task: WorkTask) -> void:
 	if has_individual_work_control():
+		_continuity_order_revision = _order_revision
 		_set_work_continuity(task.resource_id, task.region_id)
 
 
@@ -499,6 +505,7 @@ func _record_started_personal_work(order: UnitOrder) -> void:
 			var region: StringName = gather.region_id
 			if region == &"" and is_instance_valid(_world_navigation):
 				region = _world_navigation.get_region_id()
+			_continuity_order_revision = _order_revision
 			_set_work_continuity(gather.source.get_resource_id(), region)
 	# A personal delivery preserves any existing continuity.
 
@@ -799,19 +806,14 @@ func issue_recovery_order(
 
 	# F02: active recovery handoff is limited to the exact cancelled construction.
 	var from_cancelled_site: bool = _current_order != null and _current_order.is_active()
+	var construction: ConstructOrder = null
 	var continues_recovery: bool = dispatcher.is_admitting_recovery_continuation(self, order)
 	if from_cancelled_site:
 		if not (_current_order is ConstructOrder):
 			_last_order_rejection_reason = "unit_busy_for_recovery"
 			return false
-		var c_order: ConstructOrder = _current_order as ConstructOrder
-		if (
-			c_order.site == null
-			or not is_instance_valid(c_order.site)
-			or c_order.site.site_id != record.site_id
-			or c_order.site.get_site_state() != ConstructionSite.SiteState.CANCELLED
-			or not c_order.can_cancel_now()
-		):
+		construction = _current_order as ConstructOrder
+		if not CancellationRecoveryDispatcher._matches_cancelled_site(construction, record) or not construction.can_cancel_now():
 			_last_order_rejection_reason = "unit_busy_for_recovery"
 			return false
 	elif _state != State.IDLE:
@@ -836,6 +838,7 @@ func issue_recovery_order(
 		"region_id": order.region_id,
 		"cancel_id": order.cancel_id,
 		"continuation": from_cancelled_site or continues_recovery,
+		"construction": construction,
 	}
 	return _install_admitted_order(order, UnitOrder.OrderOrigin.SYSTEM_RECOVERY, recovery_ctx)
 
@@ -1275,6 +1278,9 @@ func _revalidate_recovery_authority_post_cancel(order: UnitOrder, recovery_ctx: 
 		cancel_id
 	)
 	if record == null or not record.has_unsettled_custody():
+		return false
+	var construction := recovery_ctx.get("construction") as ConstructOrder
+	if construction != null and not CancellationRecoveryDispatcher._matches_cancelled_site(construction, record):
 		return false
 	var id_check: Dictionary = ReservedWithdrawalCoordinator.validate_unit_identity_in_domain_readonly(
 		world,
