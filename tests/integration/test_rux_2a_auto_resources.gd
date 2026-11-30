@@ -56,6 +56,10 @@ func _fixture(scene_res: PackedScene = RUX_2A_SCENE) -> SubViewport:
 	add_test_child(view)
 	var main := scene_res.instantiate() as MainScene
 	view.add_child(main)
+	if scene_res != MAIN_SCENE:
+		# Exercise sandbox dispatch with explicit founder consent under D-05 R2.
+		for founder: Unit in main.get_units():
+			assert_true(founder.set_automatic_work_return(true))
 	for _i: int in range(120):
 		if main.get_test_map().get_navigation().is_navigation_ready():
 			break
@@ -369,6 +373,7 @@ func _exercise_manual_interruption_for_resource(
 	var second_hold := MoveOrder.new(second_hold_dest, second_hold_dest, false)
 	second_worker.issue_order(second_hold)
 
+	assert_true(first_worker.set_automatic_work_return(false))
 	# Interrupt with personal MoveOrder via CommandController.
 	var manual_dest: Vector3 = first_worker.global_position + Vector3(-1.8, 0.0, 1.8)
 	main.get_selection_manager().select_single(first_worker)
@@ -519,7 +524,7 @@ func test_a8_manual_exclusion_block_detectable_without_silent_reassignment() -> 
 
 	var task: WorkTask = board.get_active_task_for_source(rock_1)
 	assert_not_null(task, "Stone task must register")
-	if task == null or task.assigned_unit == null:
+	if task == null or not assert_not_null(task.assigned_unit, "A founder must take the task before exclusion"):
 		await _teardown_fixture(view)
 		return
 

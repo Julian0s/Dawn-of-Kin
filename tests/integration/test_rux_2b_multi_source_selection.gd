@@ -102,6 +102,9 @@ func _fixture() -> SubViewport:
 	add_test_child(view)
 	var main := RUX_2B_SCENE.instantiate() as MainScene
 	view.add_child(main)
+	# Exercise sandbox dispatch with explicit founder consent under D-05 R2.
+	for founder: Unit in main.get_units():
+		assert_true(founder.set_automatic_work_return(true))
 	for _i: int in range(120):
 		if main.get_test_map().get_navigation().is_navigation_ready():
 			break
@@ -754,7 +757,7 @@ func test_b12_blocked_reauthorization_never_auto_dispatches_on_new_worker_or_eve
 	await wait_process_frames(2)
 	await wait_physics_frames(1)
 	assert_not_null(blocked_task, "Stone task registered")
-	if blocked_task == null or blocked_task.assigned_unit == null:
+	if blocked_task == null or not assert_not_null(blocked_task.assigned_unit, "A founder must take the task before exclusion"):
 		await _teardown_fixture(view)
 		return
 

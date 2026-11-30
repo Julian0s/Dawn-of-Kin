@@ -50,6 +50,9 @@ func _fixture() -> SubViewport:
 	add_test_child(view)
 	var main := SCENE.instantiate() as MainScene
 	view.add_child(main)
+	# These scenarios explicitly admit the founders to autonomous work under D-05 R2.
+	for founder: Unit in main.get_units():
+		assert_true(founder.set_automatic_work_return(true))
 	for _i: int in range(120):
 		if main.get_test_map().get_navigation().is_navigation_ready():
 			break
@@ -349,6 +352,7 @@ func test_r5_manual_order_protection_and_cargo_conservation() -> void:
 	var b_hold_move := MoveOrder.new(Vector3(-10.0, 0.0, 4.0), Vector3(-10.0, 0.0, 4.0), false)
 	leader_b.issue_order(b_hold_move)
 
+	assert_true(leader_a.set_automatic_work_return(false))
 	# Part B: Player issues a new personal MoveOrder to LeaderA during active gathering.
 	var manual_dest: Vector3 = leader_a.global_position + Vector3(-2.0, 0.0, 2.0)
 	main.get_selection_manager().select_single(leader_a)
