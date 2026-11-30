@@ -13,7 +13,7 @@
 | `develop` | `94c718024359dc7ff8360949313969b3ceaf9776` |
 | `main` | `25e0a20f1d6a2f10a9e059afe69759fbe263db4a` |
 
-Repositório `Julian0s/Dawn-of-Kin` e branch `feat/r-03b-founding-house-control-mode`. Worktree `C:\Projetos\Dawn_of_Kin_wt_r_03b`. O remoto conferido permanece em `d2a2c50`. O delta documental local posterior ao executável consiste neste relatório e no roteiro humano.
+Repositório `Julian0s/Dawn-of-Kin` e branch `feat/r-03b-founding-house-control-mode`. Worktree `C:\Projetos\Dawn_of_Kin_wt_r_03b`. A revisão é publicada na branch candidata existente. O comprovante registra o SHA remoto final. O delta posterior ao executável consiste neste relatório e no roteiro humano.
 
 A matriz de entrada antecedeu as alterações. O preflight verificou a ancestralidade B4 → OPT-1 → OPT-2 R1 → OPT-3 R1 → OPT-4A, as referências locais e remotas e 721 entradas nos nove manifestos históricos. O manifesto OPT-4A tinha 200 entradas e SHA-256 `9D89DA9A154585D9B5373AE554C97023AFD5703359E9FE7DFEC31BC4882FB566`.
 
@@ -94,6 +94,90 @@ A sequência controlada observou **3 → 1 flushes** e manteve duas atribuiçõe
 
 Excederam a meta no braço B o D2-P01 controlado em H=0 1080p, H=1024 nas duas resoluções e o literal de seis árvores mantendo pedra e alimento em 1080p. O ganho do Dispatcher coexistiu com cauda de latência alta. O pior evento válido da candidata no controlado chegou a 57,842 ms.
 
+## Benchmarks gráficos — intervalos sustentados
+
+Foram dois pares por resolução, com a ordem A/B invertida entre pares. O tempo total do Dispatcher em cada janela, as atribuições, os flushes, os refreshes da HUD, a física, a navegação e as chamadas de desenho estão no índice e nos dados brutos. A tabela usa a mesma convenção de percentis e deltas do D2-P01. As janelas incluem as ações de cada cenário.
+
+| Cenário | Resolução | A em ms | B em ms | Δ p95 pareado e intervalo em ms | >16,7 ms A / B | >100 ms A / B |
+| --- | --- | --- | --- | --- | ---: | ---: |
+| B4-S01 MainScene ociosa | 1280x720 | 3,632 / 5,304 / 6,838 / 9,604 | 4,341 / 6,858 / 8,112 / 10,766 | 1,481 [1,276, 1,686] | 0 / 0 | 0 / 0 |
+| B4-S02 Fundadores e dois moradores | 1280x720 | 4,308 / 6,185 / 7,318 / 9,054 | 5,243 / 8,771 / 10,892 / 12,833 | 2,606 [2,507, 2,705] | 0 / 0 | 0 / 0 |
+| B4-S03 Múltiplas fontes e categorias | 1280x720 | 4,411 / 6,415 / 7,760 / 12,675 | 4,831 / 7,647 / 9,571 / 11,606 | 1,185 [0,838, 1,532] | 0 / 0 | 0 / 0 |
+| B4-S04 Seis árvores com pedra e alimento ativos | 1280x720 | 4,664 / 11,768 / 23,524 / 34,637 | 4,599 / 9,255 / 18,720 / 31,743 | -1,877 [-4,320, 0,566] | 49 / 29 | 0 / 0 |
+| B4-S05 Interrupção pessoal e retorno | 1280x720 | 4,461 / 7,861 / 10,565 / 16,023 | 4,419 / 6,607 / 8,297 / 17,583 | -0,674 [-2,942, 1,595] | 0 / 1 | 0 / 0 |
+| B4-S06 Expirações simultâneas de D-05 | 1280x720 | 4,433 / 6,449 / 7,826 / 10,967 | 4,843 / 8,137 / 9,696 / 12,275 | 1,708 [1,567, 1,849] | 0 / 0 | 0 / 0 |
+| B4-S07 Cancelamento seletivo com outras categorias | 1280x720 | 4,809 / 7,888 / 14,920 / 32,188 | 4,967 / 9,017 / 15,943 / 33,498 | 1,485 [0,943, 2,027] | 8 / 10 | 0 / 0 |
+| B4-S08 Construção legada e recuperação | 1280x720 | 4,475 / 6,728 / 8,528 / 23,246 | 4,098 / 5,885 / 6,986 / 47,838 | -0,923 [-1,176, -0,670] | 5 / 3 | 0 / 0 |
+| B4-S09 Pausa e retomada | 1280x720 | 4,435 / 6,677 / 8,164 / 11,203 | 4,137 / 6,083 / 7,565 / 12,462 | -0,431 [-0,695, -0,167] | 0 / 0 | 0 / 0 |
+| B4-S01 MainScene ociosa | 1920x1080 | 8,429 / 11,953 / 13,931 / 16,090 | 8,430 / 12,004 / 13,443 / 17,584 | -0,169 [-0,499, 0,161] | 0 / 1 | 0 / 0 |
+| B4-S02 Fundadores e dois moradores | 1920x1080 | 8,873 / 13,188 / 15,462 / 20,039 | 9,022 / 13,758 / 16,178 / 34,966 | 0,472 [0,150, 0,793] | 3 / 5 | 0 / 0 |
+| B4-S03 Múltiplas fontes e categorias | 1920x1080 | 8,866 / 14,064 / 16,225 / 18,874 | 8,968 / 13,085 / 15,402 / 17,093 | -0,837 [-1,178, -0,495] | 7 / 3 | 0 / 0 |
+| B4-S04 Seis árvores com pedra e alimento ativos | 1920x1080 | 8,271 / 17,065 / 36,962 / 68,027 | 8,487 / 16,925 / 37,021 / 61,757 | -0,817 [-2,788, 1,153] | 43 / 44 | 0 / 0 |
+| B4-S05 Interrupção pessoal e retorno | 1920x1080 | 8,767 / 12,931 / 15,416 / 24,321 | 9,062 / 14,094 / 16,509 / 23,209 | 1,143 [1,035, 1,250] | 5 / 8 | 0 / 0 |
+| B4-S06 Expirações simultâneas de D-05 | 1920x1080 | 8,808 / 12,625 / 14,580 / 24,594 | 9,156 / 13,827 / 16,869 / 21,477 | 0,750 [0,612, 0,888] | 2 / 8 | 0 / 0 |
+| B4-S07 Cancelamento seletivo com outras categorias | 1920x1080 | 8,589 / 13,743 / 29,671 / 47,398 | 8,569 / 13,537 / 28,018 / 39,707 | -0,080 [-0,206, 0,045] | 23 / 20 | 0 / 0 |
+| B4-S08 Construção legada e recuperação | 1920x1080 | 8,861 / 13,378 / 16,739 / 57,858 | 8,952 / 13,587 / 18,420 / 44,945 | -0,099 [-1,759, 1,560] | 8 / 11 | 0 / 0 |
+| B4-S09 Pausa e retomada | 1920x1080 | 8,601 / 12,393 / 14,699 / 18,875 | 8,868 / 12,356 / 13,561 / 17,903 | 0,180 [-0,610, 0,970] | 2 / 2 | 0 / 0 |
+
+Em cada braço houve pelo menos duas expirações no mesmo tick no B4-S06. A contagem de ticks com expiração simultânea por execução foi 4 a 8 em A e 4 a 7 em B. No B4-S08, os dois braços criaram a obra, atribuíram LeaderA, observaram carga e confirmaram o cancelamento. No cancelamento havia 10 itens em trânsito em A e 10 em B, com 0 itens entregues à obra em A e 0 em B.
+
+O B4-S10 é um registro complementar do pedido de encerramento. O pedido retornou quatro recusas em cada braço por `pending_material_obligation`. O harness descartou as cenas ao fim do processo e a verificação do fluxo completo de encerramento ficou no smoke de 26 pontos, com resolução legítima da obrigação.
+
+As medianas de trabalho por janela estão na ordem flushes / atribuições / tempo acumulado do Dispatcher em ms / refreshes da HUD. No B4-S02 e no B4-S03 as autorizações foram acionadas antes das janelas. Seus contadores registram apenas o trabalho adicional durante a janela.
+
+| Resolução | Cenário | A | B |
+| --- | --- | --- | --- |
+| 1280x720 | B4-S01 | 0,0 / 0,0 / 0,000 / 0,0 | 0,0 / 0,0 / 0,000 / 0,0 |
+| 1280x720 | B4-S02 | 0,0 / 0,0 / 0,000 / 0,0 | 0,0 / 0,0 / 0,000 / 0,0 |
+| 1280x720 | B4-S03 | 0,0 / 0,0 / 0,000 / 0,0 | 0,0 / 0,0 / 0,000 / 0,0 |
+| 1280x720 | B4-S04 | 53,5 / 2,0 / 251,609 / 98,5 | 51,5 / 2,0 / 171,180 / 102,5 |
+| 1280x720 | B4-S05 | 3,0 / 0,0 / 0,126 / 0,0 | 3,0 / 0,0 / 0,118 / 0,0 |
+| 1280x720 | B4-S06 | 19,0 / 1,0 / 4,236 / 2,0 | 15,0 / 1,0 / 5,160 / 2,0 |
+| 1280x720 | B4-S07 | 63,0 / 25,0 / 86,638 / 76,0 | 29,0 / 30,0 / 95,676 / 71,0 |
+| 1280x720 | B4-S08 | 0,0 / 0,0 / 0,000 / 0,0 | 0,0 / 0,0 / 0,000 / 0,0 |
+| 1280x720 | B4-S09 | 0,0 / 0,0 / 0,000 / 0,0 | 0,0 / 0,0 / 0,000 / 0,0 |
+| 1920x1080 | B4-S01 | 0,0 / 0,0 / 0,000 / 0,0 | 0,0 / 0,0 / 0,000 / 0,0 |
+| 1920x1080 | B4-S02 | 0,0 / 0,0 / 0,000 / 0,0 | 0,0 / 0,0 / 0,000 / 0,0 |
+| 1920x1080 | B4-S03 | 0,0 / 0,0 / 0,000 / 0,0 | 0,0 / 0,0 / 0,000 / 0,0 |
+| 1920x1080 | B4-S04 | 33,5 / 2,0 / 259,118 / 58,5 | 29,0 / 2,0 / 171,544 / 57,0 |
+| 1920x1080 | B4-S05 | 4,0 / 0,0 / 0,330 / 0,0 | 4,0 / 0,0 / 0,359 / 0,0 |
+| 1920x1080 | B4-S06 | 11,5 / 1,0 / 6,930 / 2,0 | 8,5 / 1,0 / 7,168 / 2,0 |
+| 1920x1080 | B4-S07 | 35,5 / 18,0 / 92,781 / 43,0 | 17,5 / 17,0 / 87,995 / 43,0 |
+| 1920x1080 | B4-S08 | 0,0 / 0,0 / 0,000 / 0,0 | 0,0 / 0,0 / 0,000 / 0,0 |
+| 1920x1080 | B4-S09 | 0,0 / 0,0 / 0,000 / 0,0 | 0,0 / 0,0 / 0,000 / 0,0 |
+
+No controle ocioso o p95 foi de 5,304 → 6,858 ms em 1280x720 e 11,953 → 12,004 ms em 1920x1080. A série simétrica atual e os controles simétricos das OPT-3 e OPT-4A contextualizam a discrepância histórica da OPT-2 R1, medida com ambientes assimétricos. Em 1080p, nos controles anteriores a OPT-3 observou medianas dos p95 de 10,270 → 9,350 ms e a OPT-4A observou p95 agregado de 12,402 → 12,476 ms. A causa da discrepância original permanece indeterminada. [Relatório OPT-3](R_03B_B4_R2_3_OPT3_active_task_indexing_candidate_report.md) · [Resultados agregados](<C:/Projetos/Backups/Dawn_of_Kin_Archive_Local/evidencias/R-03B/B4/R2_5_CONSOLIDACAO/06_benchmarks/summary.json>) · [Índice por execução](<C:/Projetos/Backups/Dawn_of_Kin_Archive_Local/evidencias/R-03B/B4/R2_5_CONSOLIDACAO/06_benchmarks/run_index.jsonl>)
+
+## Referência imediata — OPT-4A e R2.5 em 1080p
+
+A comparação complementar empregou três pares novos em 1920x1080, H=0. O braço A usou o executável OPT-4A `86058e1` e o B usou `9b30206`. A série foi medida porque a cauda inicial do D2-P01 prioritário em 1080p diferia da referência histórica.
+
+| Braço | p50 / p95 / p99 / máximo em ms | >16,7 ms | >100 ms |
+| --- | --- | ---: | ---: |
+| OPT-4A | 15,714 / 20,385 / 25,725 / 25,725 | 11 | 0 |
+| R2.5 | 15,287 / 18,577 / 20,385 / 20,385 | 6 | 0 |
+
+Os deltas de p95 dos pares 1, 2 e 3 foram, respectivamente, +2,052 ms, −2,768 ms e −8,460 ms. A mediana foi de **−2,768 ms**. Nos dois braços o primeiro intervalo pós-evento ficou em até 16,7 ms.
+
+Os sinais variaram entre os pares. A causa dessa variação segue indeterminada nesta série de três pares. Os deltas e as contagens de trabalho por evento constam do resumo independente. [Comparação direta com a OPT-4A](<C:/Projetos/Backups/Dawn_of_Kin_Archive_Local/evidencias/R-03B/B4/R2_5_CONSOLIDACAO/06_benchmarks/immediate_opt4a/summary.json>)
+
+## B4-A01 — Critério e decisão pendente
+
+A meta de p95 ≤ 16,7 ms e zero quadros acima de 100 ms permanece vigente nas duas resoluções. A exceção da R-03A é restrita àquele incremento. Os recortes D2-P01 da candidata fora do orçamento foram estes.
+
+- D2-P01 controlado H=0 em 1920x1080 com p95 de 35,267 ms.
+- D2-P01 controlado H=1024 em 1280x720 com p95 de 17,448 ms.
+- D2-P01 controlado H=1024 em 1920x1080 com p95 de 22,854 ms.
+- D2-P01 literal 6_TREES_KEEPING_STONE_FOOD_ACTIVE em 1920x1080 com p95 de 17,443 ms.
+
+O B4-S04 foi o único recorte sustentado acima da meta.
+
+- B4-S04 Seis árvores com pedra e alimento ativos em 1920x1080 com p95 de 16,925 ms.
+
+Na comparação complementar com OPT-4A, o recorte 1080p H=0 da R2.5 teve p95 de 18,577 ms e zero eventos acima de 100 ms.
+
+O bloqueio permanece. Após a auditoria independente, o proprietário pode manter a meta e o bloqueio para investigação futura autorizada ou deliberar expressamente sobre uma exceção delimitada aos recortes e condições medidos. O aceite humano HB-01 a HB-08 segue pendente de autorização. D-05 segue provisoriamente em 8 s.
+
 ## Instrumentação e pertencimento
 
 O inventário em `01_reconciliacao/instrumentacao.md` rastreia testes permanentes, contadores em produção, harnesses de evidência, snapshots descartáveis e recursos para aceite humano. A pausa experimental **P** continua restrita ao opt-in `-EnableTestPauseKey`, necessário ao HB-06. Sua remoção deverá ser autorizada após esse cenário e antes do encerramento definitivo. `-PostMoveWaitSec` preserva os ensaios de 3, 8 e 15 s, com 8 s como padrão provisório.
@@ -104,21 +188,25 @@ Em três pares headless por histórico, com a mesma candidata e uma variante ext
 
 | Pendência | Estado | Evidência e próximo critério |
 | --- | --- | --- |
-| B4-A01 | **ABERTA — BLOQUEANTE** | Os quatro recortes D2-P01 indicados estão acima da meta em CA. A bateria sustentada e o confronto direto com OPT-4A seguem pendentes por falta de alimentação CA. |
+| B4-A01 | **ABERTA — BLOQUEANTE** | Campanha concluída. A seção B4-A01 identifica os recortes fora do orçamento e a decisão pendente do proprietário. |
 | B4-A02 | Parcialmente mitigada | OPT-1 a OPT-4A preservadas nas verificações funcionais e de contagem. Custos de identidade regional, revalidações, dupla aproximação e crescimento legítimo de H persistem. |
 | B4-A03 | Resolvida com evidência | Fluxos complementares reais de recusa, liberação, preservação de carga e retorno passaram no focal e na regressão integral. |
 | B4-A04 | Parcialmente mitigada | Inventário realizado. A pausa opt-in permanece necessária ao HB-06. |
 | B4-A05 | Aguardando aceite humano | [Roteiro HB-01–HB-08](R_03B_B4_R2_5_protocolo_aceite_humano.md) preparado. Três blocos PowerShell e seus parâmetros foram verificados. A execução pertence ao proprietário após autorização. |
 | OPT1-OBS01 | Resolvida com evidência | Reprodução RED com listener externo anterior. GREEN para ambas as ordens, preservando a solicitação real e evitando cascata. |
 | OPT1-OBS02 | Resolvida com evidência | Matriz T06/T08/T13 reconciliada, com proteção adicional para duas expirações no mesmo tick. |
-| OPT2-R1-OBS04 | Inconclusiva nesta candidata | A discrepância histórica ocorreu com ambientes assimétricos e não se repetiu nas campanhas simétricas OPT-3 e OPT-4A. O controle ocioso próprio da R2.5 segue pendente. A causa original permanece indeterminada. |
+| OPT2-R1-OBS04 | Inconclusiva quanto à causa histórica | Controle R2.5 concluído em ambientes simétricos, com p95 de 5,304 → 6,858 ms em 1280x720 e 11,953 → 12,004 ms em 1920x1080. A seção de intervalos sustentados reúne as referências anteriores. |
 | Ressalva OPT-3 | Resolvida quanto à proteção determinística | A guarda detectou a mutação linear. O custo temporal exato em produção permanece indeterminado. |
 | OPT-4B | Adiada mediante decisão expressa | Dupla consulta de aproximação permanece registrada. |
 
-## Interrupção da campanha e organização
+## Retomada da campanha, integridade e organização
 
-A campanha teve **32 execuções válidas em CA**. A perda de CA interrompeu o primeiro braço sustentado, que foi excluído do índice e preservado em log. O Windows voltou a indicar bateria na última checagem. Restam os **oito braços sustentados** e a comparação complementar com OPT-4A em 1080p. A candidata ainda **não está liberada para aceite humano ou homologação**. A avaliação deve manter a meta de 16,7 ms. Depois de concluir a bateria, o proprietário pode manter o bloqueio para investigação futura autorizada ou deliberar expressamente sobre uma exceção de desempenho delimitada. A exceção concedida à R-03A não se estende à R-03B.
+A campanha principal teve **40 execuções válidas em CA**, das quais oito foram retomadas após a interrupção da energia. A comparação direta com a OPT-4A acrescentou **seis execuções válidas em CA**. Os 32 braços gráficos válidos do checkpoint foram reaproveitados. Os endpoints de cada braço indicaram CA e houve monitoramento de CA a cada segundo. A exclusão do primeiro braço interrompido em bateria e as duas tentativas de retomada rejeitadas constam dos logs brutos.
 
-Evidências preservadas em `C:\Projetos\Backups\Dawn_of_Kin_Archive_Local\evidencias\R-03B\B4\R2_5_CONSOLIDACAO\`. As pastas `00_preflight` a `05_smoke` têm a matriz, RED/GREEN e os logs de validação. `06_benchmarks` contém índice, resumos, monitor de CA, dados brutos e microteste. `07_profiling` contém as contagens determinísticas da candidata. O checksum parcial `08_checkpoints/SHA256_CHECKPOINT_PARCIAL.txt` cobre 40 arquivos e tem SHA-256 `125406C707516DDA3E9BB6D5371D9979513C542FD609CAB1D6A685CA6E582918`. Os snapshots temporários desta missão permanecem disponíveis para retomar apenas os braços pendentes. O manifesto final e a publicação ficam pendentes até a conclusão da campanha.
+As tentativas em CA identificaram dois problemas no harness externo. O estado de navegação passou a ser lido antes do teardown. Para o B4-S08, os dois braços passaram a usar a posição do smoke, repor somente os insumos faltantes e verificar carga real em trânsito antes da janela. A ação cronometrada continuou a incluir o cancelamento da obra. Nenhum ajuste executável ocorreu após a regressão integral.
 
-As flags da MainScene permanecem `use_provenance_economy=true`, `automatic_cancellation_recovery=true` e `use_d2_2_hud=false`. As referências protegidas, o checkout principal e os arquivos locais do proprietário foram conferidos. `R-03C` permanece bloqueada.
+As pastas `00_preflight` a `05_smoke` contêm a matriz de entrada, RED/GREEN e os logs de validação. `06_benchmarks` contém índice, resumos, monitor de CA, dados brutos e microteste. `07_profiling` contém as contagens da candidata e `10_protocolo_humano` contém a conferência dos parâmetros. O manifesto parcial de 40 entradas foi revalidado. Foram descartados 12 diretórios de snapshots e perfis instrumentais da missão após conferir a campanha. O manifesto final cobre **156 arquivos** e tem SHA-256 `B9FF8D60F69E65F5456B690F07BCDAECCDB84EE4817673E01B966FDA8B92AF0F`. [Manifesto SHA-256](<C:/Projetos/Backups/Dawn_of_Kin_Archive_Local/evidencias/R-03B/B4/R2_5_CONSOLIDACAO/MANIFEST_SHA256.txt>) · [Conferência anterior à publicação](<C:/Projetos/Backups/Dawn_of_Kin_Archive_Local/evidencias/R-03B/B4/R2_5_CONSOLIDACAO/09_git/pre_publicacao.json>)
+
+O executável testado permanece `9b30206b49547e1581b06037f673186d5235f043`. O diff da candidata em relação a esse SHA tem apenas este relatório e o roteiro humano. O SHA completo da publicação e a igualdade entre a ponta local e o remoto da branch candidata ficam no comprovante pós-push. [Comprovante da publicação](<C:/Projetos/Backups/Dawn_of_Kin_Archive_Local/evidencias/R-03B/B4/R2_5_CONSOLIDACAO/09_git/publicacao_verificada.json>)
+
+O estado e o SHA-256 de `project.godot` no checkout principal, a presença de `assets/Bestiario/`, as referências `main` e `develop`, as tags e os worktrees foram conferidos contra o preflight. As flags da MainScene são `use_provenance_economy=true`, `automatic_cancellation_recovery=true` e `use_d2_2_hud=false`. A R-03C permanece bloqueada.
