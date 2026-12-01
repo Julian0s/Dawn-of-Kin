@@ -222,6 +222,152 @@ func test_withdrawal_after_preview_makes_confirmation_stale() -> void:
 	assert_string_contains(ui._message.text, "nova prévia")
 
 
+func test_hb5_a01_independent_delivery_does_not_invalidate_visible_preview() -> void:
+	var ctx := await _scene()
+	var main: MainScene = ctx.main
+	var ui: BuildingInspectorPanel = ctx.ui
+	var site: ConstructionSite = ctx.site
+	var inventory := main.get_settlement_inventory()
+	var other := main.get_units()[1]
+	var source: ResourceSource
+	for candidate: ResourceSource in main.get_test_map().get_all_region_resource_sources():
+		if candidate.get_source_id() == &"food_bush_01":
+			source = candidate
+			break
+	if not assert_not_null(source):
+		return
+	source.configure(source.source_id, source.get_definition(), 2, 1, 1)
+	source.set_gather_cycle_timings(0.2, 0.0)
+	other.global_position = main.get_test_map().get_navigation().snap_to_navmesh(source.global_position + Vector3(-1.9, 0, 0))
+	ui.set_site(site)
+	await wait_process_frames(2)
+	await ctx.fixture._click(ctx.vp, ui._d3_begin.get_global_rect().get_center())
+	var preview := ui._d3_plan.duplicate(true)
+	if not assert_false(preview.is_empty()):
+		return
+	var food_before := inventory.get_physical_amount(&"food")
+	assert_true(main.get_command_controller().command_units_to_gather(source, [other]).ok)
+	for _frame: int in range(1000):
+		if inventory.get_physical_amount(&"food") > food_before:
+			break
+		await wait_physics_frames(1)
+	if not assert_gt(inventory.get_physical_amount(&"food"), food_before, "Leader B delivers physically during the preview"):
+		return
+	var current := COORD.prepare_site_cancellation(site, preview.operation)
+	assert_gt(current.inventory_revision, preview.inventory_revision)
+	assert_eq(current.economics, preview.economics)
+	assert_eq(current.cargo, preview.cargo)
+	var world := site.get_world_3d()
+	var region := site.region_id
+	await ctx.fixture._click(ctx.vp, ui._d3_confirm.get_global_rect().get_center())
+	assert_false(site.is_active())
+	var receipt := COORD.get_site_cancellation_receipt_readonly(world, region, preview.operation)
+	assert_false(receipt.is_empty())
+	assert_eq(ui._tracking_id, receipt.get("cancel_id"))
+	assert_false(inventory.has_reservation(preview.reservation_id))
+	assert_eq(inventory.get_physical_amount(&"food"), food_before + 2)
+
+
+func test_hb5_a01_assembly_progress_with_unchanged_effects_can_be_confirmed() -> void:
+	var ctx := await _scene()
+	var main: MainScene = ctx.main
+	var ui: BuildingInspectorPanel = ctx.ui
+	var site: ConstructionSite = ctx.site
+	var worker := main.get_units()[0]
+	worker.global_position = main.get_camp_storage_zone().global_position
+	assert_true(main.get_command_controller().command_units_to_site(site, [worker]))
+	Engine.time_scale = 3.0
+	for _frame: int in range(1200):
+		if site.get_work_progress_sec() > 0.0:
+			break
+		await wait_physics_frames(1)
+	Engine.time_scale = 1.0
+	if not assert_gt(site.get_work_progress_sec(), 0.0, "The real worker must assemble the shelter"):
+		return
+	ui.set_site(site)
+	await wait_process_frames(2)
+	await ctx.fixture._click(ctx.vp, ui._d3_begin.get_global_rect().get_center())
+	var preview := ui._d3_plan.duplicate(true)
+	if not assert_false(preview.is_empty()):
+		return
+	await wait_physics_frames(12)
+	var current := COORD.prepare_site_cancellation(site, preview.operation)
+	assert_gt(current.progress, preview.progress)
+	assert_gt(current.site_revision, preview.site_revision)
+	assert_eq(current.economics, preview.economics)
+	assert_eq(current.cargo, preview.cargo)
+	var world := site.get_world_3d()
+	var region := site.region_id
+	await ctx.fixture._click(ctx.vp, ui._d3_confirm.get_global_rect().get_center())
+	assert_false(site.is_active())
+	var receipt := COORD.get_site_cancellation_receipt_readonly(world, region, preview.operation)
+	assert_false(receipt.is_empty())
+	assert_eq(ui._tracking_id, receipt.get("cancel_id"))
+
+
+func test_hb5_a01_preview_refresh_does_not_drop_pressed_confirmation() -> void:
+	var ctx := await _scene()
+	var ui: BuildingInspectorPanel = ctx.ui
+	var site: ConstructionSite = ctx.site
+	var viewport: SubViewport = ctx.vp
+	ui.set_site(site)
+	await wait_process_frames(2)
+	await ctx.fixture._click(viewport, ui._d3_begin.get_global_rect().get_center())
+	if not assert_true(ui._d3_confirm.is_visible_in_tree()):
+		return
+	var point := ui._d3_confirm.get_global_rect().get_center()
+	var move := InputEventMouseMotion.new()
+	move.position = point
+	move.global_position = point
+	viewport.push_input(move, false)
+	await wait_process_frames(1)
+	var press := InputEventMouseButton.new()
+	press.position = point
+	press.global_position = point
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	viewport.push_input(press, false)
+	await wait_process_frames(1)
+	ui._queue_refresh()
+	ui._refresh_timer.timeout.emit()
+	await wait_process_frames(2)
+	var release := press.duplicate() as InputEventMouseButton
+	release.pressed = false
+	viewport.push_input(release, false)
+	await wait_process_frames(1)
+	assert_false(site.is_active(), "A refresh between press and release must not cancel the GUI click")
+
+
+func test_hb5_a01_back_and_close_drop_preview_without_economic_changes() -> void:
+	var ctx := await _scene()
+	var main: MainScene = ctx.main
+	var ui: BuildingInspectorPanel = ctx.ui
+	var site: ConstructionSite = ctx.site
+	var inventory := main.get_settlement_inventory()
+	var initial_stock := inventory.get_all_physical_amounts()
+	var initial_reserved := inventory.get_reservation_amounts(site.reservation_id)
+	var world := site.get_world_3d()
+	var region := site.region_id
+	for action: String in ["Voltar", "Fechar"]:
+		ui.set_site(site)
+		await wait_process_frames(2)
+		await ctx.fixture._click(ctx.vp, ui._d3_begin.get_global_rect().get_center())
+		var operation: StringName = ui._d3_plan.get("operation", &"")
+		if not assert_false(operation.is_empty()):
+			return
+		var button := ui._cancel if action == "Voltar" else ui._panel.get_child(0).get_child(0).get_child(-1) as Button
+		if not assert_eq(button.text, action):
+			return
+		await ctx.fixture._click(ctx.vp, button.get_global_rect().get_center())
+		assert_false(ui._d3_confirm.is_visible_in_tree())
+		assert_eq(ui._panel.is_visible_in_tree(), action == "Voltar")
+		assert_true(ui._d3_plan.is_empty())
+		assert_true(site.is_active())
+		assert_eq(inventory.get_all_physical_amounts(), initial_stock)
+		assert_eq(inventory.get_reservation_amounts(site.reservation_id), initial_reserved)
+		assert_true(COORD.get_site_cancellation_receipt_readonly(world, region, operation).is_empty())
+
+
 func _economic_state(main: MainScene, record: ReservedWithdrawalCoordinator.CancellationCustodyRecord) -> Array:
 	var inventory := main.get_settlement_inventory()
 	var authority := CancellationRecoveryTransaction._authority(main.get_world_3d(), &"default")

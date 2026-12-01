@@ -2,6 +2,8 @@ class_name BuildingInspectorPanel
 extends Control
 ## Contextual view of ConstructionSite; reservations remain owned by the economy.
 
+const D3_LIVE_FIELDS := ["progress", "site_revision", "inventory_revision", "storage_revision", "ledger_revision"]
+
 var _site: ConstructionSite
 var _inventory: SettlementInventory
 var _input_controller: RtsInputController
@@ -28,6 +30,7 @@ var _debug_panel: Control
 var _recovery_open: Button
 var _recoveries: OptionButton
 var _d3_plan: Dictionary = {}
+var _d3_reserved_piles: Dictionary = {}
 var _operation_serial: int = 0
 var _selection_revision: int = 0
 var _tracking_id: StringName
@@ -144,7 +147,7 @@ func _exit_tree() -> void:
 
 func set_site(site: ConstructionSite) -> void:
 	_selection_revision += 1
-	_d3_plan.clear()
+	_discard_d3_preview()
 	_tracking_id = &""
 	_recovery_timer.stop()
 	_message.text = ""
@@ -204,9 +207,6 @@ func _refresh() -> void:
 		return
 	_recoveries.hide()
 	_progress.show()
-	_workers.show()
-	_d3_confirm.hide()
-	_d3_begin.hide()
 	if not is_instance_valid(_site) or not _site.is_inside_tree() or not _site.is_valid() or _site.get_site_state() == ConstructionSite.SiteState.COMPLETED:
 		_panel.visible = false
 		return
@@ -230,11 +230,12 @@ func _refresh() -> void:
 	_workers.text = "\n".join(worker_lines)
 	var can_cancel := is_instance_valid(_manager) and _manager.can_offer_site_cancellation(_site)
 	if not _d3_plan.is_empty() and not can_cancel:
-		_d3_plan.clear()
+		_discard_d3_preview()
 		_message.text = "O canteiro mudou. Abra uma nova prévia."
 	if not _d3_plan.is_empty():
 		_complement.hide()
 		_confirm.hide()
+		_d3_begin.hide()
 		_d3_confirm.show()
 		_d3_confirm.disabled = _busy
 		_cancel.show()
@@ -243,6 +244,8 @@ func _refresh() -> void:
 		_workers.hide()
 		_materials.hide()
 		return
+	_d3_confirm.hide()
+	_workers.show()
 	_materials.show()
 	_d3_begin.visible = can_cancel and _confirm_site == null
 	_d3_begin.disabled = _busy
@@ -286,7 +289,7 @@ func _begin_confirmation() -> void:
 
 
 func _cancel_confirmation() -> void:
-	_d3_plan.clear()
+	_discard_d3_preview()
 	_confirm_site = null
 	_message.text = ""
 	_refresh()
@@ -318,6 +321,7 @@ func _begin_d3() -> void:
 	var prepared := ReservedWithdrawalCoordinator.prepare_site_cancellation(_site, operation)
 	if prepared.ok:
 		_d3_plan = prepared
+		_d3_reserved_piles = _get_d3_reserved_piles(prepared)
 		_message.text = ""
 	else:
 		_message.text = "Prévia indisponível. Tente novamente quando o canteiro estiver disponível."
@@ -328,7 +332,8 @@ func _confirm_d3() -> void:
 	if _busy or _d3_plan.is_empty():
 		return
 	var plan := _d3_plan
-	_d3_plan = {}
+	var reserved_piles := _d3_reserved_piles
+	_discard_d3_preview()
 	var site := _site
 	var selection_revision := _selection_revision
 	if not is_instance_valid(_manager) or not _manager.can_offer_site_cancellation(site):
@@ -336,7 +341,13 @@ func _confirm_d3() -> void:
 		_refresh()
 		return
 	_busy = true
-	var result := ReservedWithdrawalCoordinator.execute_site_cancellation(site, plan.operation, plan)
+	var fresh := ReservedWithdrawalCoordinator.prepare_site_cancellation(site, plan.operation)
+	var result := fresh
+	if fresh.ok:
+		if _d3_preview_matches(plan, fresh) and reserved_piles == _get_d3_reserved_piles(fresh):
+			result = ReservedWithdrawalCoordinator.execute_site_cancellation(site, plan.operation, fresh)
+		else:
+			result = {"ok": false, "reason": "preview_changed"}
 	_busy = false
 	if result.ok:
 		_last_cancel_id = result.receipt.cancel_id
@@ -345,8 +356,39 @@ func _confirm_d3() -> void:
 		else:
 			_refresh()
 	elif _selection_revision == selection_revision:
-		_message.text = "A previsão mudou ou o canteiro está ocupado. Abra uma nova prévia."
+		if result.get("reason") == "preview_changed":
+			_message.text = "Os valores ou a custódia mudaram. Abra uma nova prévia."
+		else:
+			_message.text = "A previsão mudou ou o canteiro está ocupado. Abra uma nova prévia."
 		_refresh()
+
+
+func _discard_d3_preview() -> void:
+	_d3_plan = {}
+	_d3_reserved_piles = {}
+
+
+func _get_d3_reserved_piles(plan: Dictionary) -> Dictionary:
+	var piles: Dictionary = {}
+	if plan.reserved.is_empty():
+		return piles
+	var inventory: SettlementInventory = plan.inventory
+	for entry: Dictionary in inventory.get_reserved_pile_entries(plan.reservation_id):
+		piles[entry.pile_id] = [entry.pile, entry.resource_id, entry.reserved_amount, entry.world_pos]
+	return piles
+
+
+func _d3_preview_matches(shown: Dictionary, fresh: Dictionary) -> bool:
+	# Commit still uses the complete guarded plan. Ignore only progress and the
+	# live revision counters when the effects, participants and custody match.
+	if shown.size() != fresh.size():
+		return false
+	if fresh.progress < shown.progress or (fresh.site_revision != shown.site_revision and fresh.progress == shown.progress):
+		return false
+	for key: Variant in shown:
+		if not fresh.has(key) or (key not in D3_LIVE_FIELDS and shown[key] != fresh[key]):
+			return false
+	return true
 
 
 func _format_d3_preview(rows: Dictionary) -> String:
