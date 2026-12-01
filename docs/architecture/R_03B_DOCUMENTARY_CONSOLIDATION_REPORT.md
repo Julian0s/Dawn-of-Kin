@@ -1,8 +1,8 @@
 # Dawn of Kin — Consolidação Documental Final da `R-03B`
 
-> - **Status Consolidado:** **`CANDIDATA DOCUMENTAL AGUARDANDO AUDITORIA INDEPENDENTE E HOMOLOGAÇÃO DOCUMENTAL`** · **Base Técnica:** `3af25ebee44860f277437b5c6915ca135a438dd9` · **`R-03B` Aguardando Validação Integral Final e Homologação Integral** · **`R-03C` BLOQUEADA**
+> - **Status Consolidado:** **`HOMOLOGADO DEFINITIVAMENTE` (`8e7d00a0b28dd007897d4738e1760ea08297ccf1`) · `INTEGRADO À DEVELOP` (fast-forward sobre `94c718024359dc7ff8360949313969b3ceaf9776`) · `VALIDADO PÓS-INTEGRAÇÃO` · `PUBLICADO` · `ENCERRADO` · `R-03C PLANEJADA — NÃO AUTORIZADA`**
 > - **Data de Referência:** `01/12/2026`
-> - **Branch Candidata:** `feat/r-03b-founding-house-control-mode` (ancestral linear `develop` @ `94c718024359dc7ff8360949313969b3ceaf9776`)
+> - **Branch Histórica da Candidata (preservada):** `feat/r-03b-founding-house-control-mode` (`8e7d00a0b28dd007897d4738e1760ea08297ccf1`; validação integral final `116/116` suítes, `905/905` testes, `42.359` asserções, `validate.ps1` `0/0` em `244` scripts, smoke `29/29` em `headless`/`720p`/`1080p`; worktree `C:\Projetos\Dawn_of_Kin_wt_r_03b` encerrado)
 
 Este documento consolida de forma única e rastreável todo o ciclo da **`R-03B — Casa Fundadora, ControlMode e Contrato D-05 R2`**, reconciliando os documentos normativos vigentes, o contrato final homologado, as exceções temporárias de desempenho individualizadas com seus gates de revalidação e a retirada controlada dos instrumentos temporários. Os relatórios históricos de etapa em [docs/testing/](../testing/) permanecem preservados integralmente como registros de suas respectivas candidatas.
 
