@@ -1,7 +1,13 @@
 # Dawn of Kin — R-03B B5.0 — D-05 R2
 ## Continuidade do trabalho e autonomia individual
 
-**Candidata documental para auditoria independente.** A autorização abrange o planejamento B5.0. A implementação futura depende das decisões de gameplay abertas e de autorização expressa. Base documental `87d27be6df1ef8ff2843d80fe81f82b598aa9fd1`. Executável de referência `9b30206b49547e1581b06037f673186d5235f043`.
+> **Nota de Reconciliação Normativa (Consolidação Documental `R-03B` — `01/12/2026`):**
+> - Planejamento `B5.0` homologado em `d792c46` e implementado na série `B5.1`–`B5.4-R1`, com aceite humano **`HB5` (`8/8` cenários, `78/78` verificações) homologado**.
+> - **Questões abertas da §10 fechadas em [R_03B_B5_1_D05_R2_authority_and_continuity.md](R_03B_B5_1_D05_R2_authority_and_continuity.md):** `Q01 B`, `Q02 A`, `Q03 B`, `Q04` reconciliada (entrega pessoal preserva contexto produtivo válido existente e não cria contexto novo, superando a proposta inicial da §10 Q2 — independentemente do rótulo histórico `Q04 A`/`Q04 B`), `Q05 A`, `Q06 A` e `Q07 A`.
+> - **Desempenho e instrumentos:** `B5.4-R1` (`72ced25`) homologada e `HB5-A01` encerrado; `B4-A01.1` aceita com ressalvas e **`B4-A01` formalmente encerrado** com exceções individualizadas e gates em [KNOWN_ISSUES.md](../KNOWN_ISSUES.md) §7; instrumentos `-EnableTestPauseKey`/`-PostMoveWaitSec` retirados no commit homologado `3af25ebee44860f277437b5c6915ca135a438dd9`.
+> - Consultar o panorama completo em [R_03B_DOCUMENTARY_CONSOLIDATION_REPORT.md](R_03B_DOCUMENTARY_CONSOLIDATION_REPORT.md).
+
+**Registro Histórico da Etapa B5.0.** A autorização original abrangeu o planejamento B5.0. Base documental `87d27be6df1ef8ff2843d80fe81f82b598aa9fd1`. Executável de referência `9b30206b49547e1581b06037f673186d5235f043`.
 
 ## 1. Contexto e precedência normativa
 

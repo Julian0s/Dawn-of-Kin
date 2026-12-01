@@ -1,7 +1,7 @@
 # DAWN OF KIN — UI-1.0 R1
 ## Revisão Final do Plano Técnico de Integração da Interface D2.2 ("Marcos de Pedra e Eclipse")
 
-> **Status Atual (Reconciliação R-02A Homologada / R-02B.5 — 24/11/2026):** `DECIDIDO / PARCIALMENTE IMPLEMENTADO E HOMOLOGADO` (`UI-1.1A`, `UI-1.1B`, `UI-1.2` e **`UI-1.3 R1`** homologadas e integradas na linha canônica `develop` a partir de `3032f4079a8b3a39806b159c0771d980198ec848`; `main` permanece preservada em `25e0a20`; `UI-1.4`–`UI-1.7` permanecem **`PLANEJADO` / `BLOQUEADO`** conforme [ROADMAP_MESTRE.md](../ROADMAP_MESTRE.md) e o [Adendo R-02A](#9-adendo-de-reconciliação-canônica-r-02a) abaixo).  
+> **Status Atual (Reconciliação R-02A Homologada / Consolidação `R-03B` — `01/12/2026`):** `DECIDIDO / PARCIALMENTE IMPLEMENTADO E HOMOLOGADO` (`UI-1.1A`, `UI-1.1B`, `UI-1.2` e **`UI-1.3 R1`** homologadas e integradas na linha canônica `develop`, hoje em `94c7180` após `R-02B` e `R-03A` encerradas; `main` permanece preservada em `25e0a20`; `R-03B` em consolidação documental final na branch candidata `3af25eb` com `use_d2_2_hud = false` preservado; `UI-1.4`–`UI-1.7` permanecem **`PLANEJADO` / `BLOQUEADO`** conforme [ROADMAP_MESTRE.md](../ROADMAP_MESTRE.md) e o [Adendo R-02A](#9-adendo-de-reconciliação-canônica-r-02a) abaixo).
 > **Status Histórico Original (`7dbfeb1`):** `PLANO TÉCNICO REVISADO (UI-1.0 R1 — AGUARDANDO ACEITE DO PROPRIETÁRIO)` — preservado integralmente nas Seções 1 a 8 como registro fiel da revisão técnica original.  
 > **Escopo Original:** Revisão exclusivamente documental do plano histórico `UI_1_0_INTEGRATION_PLAN.md` ([commit `82934dc`](https://github.com/Julian0s/Dawn-of-Kin/blob/82934dc3410b058c5dfef8c1b1b25bc9aa33cc4c/docs/architecture/UI_1_0_INTEGRATION_PLAN.md) na branch `planning/ui-1-0-integration-plan`), incorporando as **5 correções técnicas obrigatórias (A–E)** e a **revisão das decisões `DT-01` a `DT-06`** levantadas na auditoria independente do ChatGPT.  
 > **Referências Imutáveis:**
@@ -215,9 +215,9 @@ Este adendo sincroniza integralmente a série `UI-1` com o estado real verificad
 1. **`R-05A / UI-1.4` — Inspetor de Canteiro e Edifício D2.2 (`D2BuildingInspectorMonolith`):**
    - Implementado **após `R-04A`–`R-04C`**, já alinhado integralmente ao **novo contrato de construção canônico** (`D-01`, `D-02`, `D-13`, `P-REC-1`, `P-REC-2`): exibe progresso de montagem, construtores atribuídos, prioridade e cancelamento com prévia de **reembolso `R2 simples` direto ao estoque (`100%` dos recursos pagos quando `p = 0`; `floor(Q_pago × (1 − p))` quando `0 < p ≤ 1`, sem multiplicador adicional `η = 0,50`, com destino prioritário depósito protegido com capacidade disponível → pilhas válidas e preservação de exposição sem rejuvenescer recursos)**.
    - **Não** expõe controles do contrato antigo aposentado em `R-04C` (complementação manual `DEC-11B`, fila de suprimento físico de obra ou recuperação física de sobras `D3-04`/`D3-07`).
-   - Registra handler `priority 50` no `D2UiEscapeRouter`.
+   - Registra handler `priority 50` no `D2UiEscapeRouter` e cumpre o **gate de revalidação de interface (`R-05A`/`R-05B`)** definido em [KNOWN_ISSUES.md](../KNOWN_ISSUES.md) §7.3 após o encerramento de `B4-A01`.
 2. **`R-05B` — Transição Autorizada da HUD D2.2 na `MainScene` (`D-ERR-1 B`):**
-   - Incremento curto e dedicado que ativa **`use_d2_2_hud = true` por padrão em `main.tscn`** após homologação da `UI-1.4`.
+   - Incremento curto e dedicado que ativa **`use_d2_2_hud = true` por padrão em `main.tscn`** após homologação da `UI-1.4`, revalidando os custos de interface remanescentes conforme o gate `R-05A`/`R-05B` (`B4-A01`).
    - Mantém comandos ainda não implementados de `UI-1.5` (Menu/Salvar/Carregar/Configurações) e `UI-1.6` (lajes `[T]`/`[H]` finais) **honestamente indisponíveis**, sem placeholders falsos.
    - Preserva compatibilidade com testes legados (`use_d2_2_hud = false` onde aplicável até `R-07`).
 3. **`T3.7` (Depósito Rústico) → `T3.8` (Persistência, Salvamento e Carregamento):**

@@ -1,6 +1,12 @@
 # Dawn of Kin — `R-03B B0-R2`: Planejamento Arquitetural da Casa Fundadora e `ControlMode` (Fechamento Focal)
 
-> **Status Obrigatório:** **`PROPOSTA ARQUITETURAL — CANDIDATA DOCUMENTAL B0-R2 AGUARDANDO AUDITORIA INDEPENDENTE — IMPLEMENTAÇÃO NÃO AUTORIZADA`**
+> **Nota de Reconciliação Normativa (Consolidação Documental `R-03B` — `01/12/2026`):**
+> - Este documento é preservado como **registro arquitetural da base `B0`–`B0-R2`**, cujos pilares estruturais (`D-04`, `DEC-04`, `DEC-07`, `B0-Q01`–`B0-Q05`, `B0-Q07`, `B0-A01`–`B0-A05` e `F01`–`F04`) permanecem vigentes.
+> - **O contrato de retorno obrigatório e a calibração `3/8/15 s` (`B0-Q06`) constantes nas seções históricas §5.1, §16, §26 e §28 (`HB-01`–`HB-08`) foram formalmente `SUBSTITUÍDOS` na etapa `B5` pelo contrato `D-05 R2` (`10,0 s` de simulação pós-`MoveOrder` pessoal `SUCCEEDED` com preferência individual inicialmente desligada, `Q01`–`Q07` e protocolo humano `HB5` aprovado `8/8`, `78/78`).**
+> - Os instrumentos temporários de pausa na tecla `P` (`--b4-test-pause-hotkey` / `-EnableTestPauseKey`) e calibração CLI (`--experimental-post-move-wait-sec` / `-PostMoveWaitSec`) foram retirados de forma controlada e homologada no commit `3af25ebee44860f277437b5c6915ca135a438dd9`.
+> - Consultar o registro consolidado vigente em [R_03B_DOCUMENTARY_CONSOLIDATION_REPORT.md](R_03B_DOCUMENTARY_CONSOLIDATION_REPORT.md) e [R_03B_B5_1_D05_R2_authority_and_continuity.md](R_03B_B5_1_D05_R2_authority_and_continuity.md).
+
+> **Status Histórico Original (`B0-R2`):** **`PROPOSTA ARQUITETURAL — CANDIDATA DOCUMENTAL B0-R2 AGUARDANDO AUDITORIA INDEPENDENTE — IMPLEMENTAÇÃO NÃO AUTORIZADA`**
 >
 > **Etapa:** `R-03B B0-R2` — Fechamento Focal dos Contratos Arquiteturais (`F01`–`F04`), preservando integralmente `B0-Q01`–`B0-Q07` e `B0-A01`–`B0-A05`
 >
