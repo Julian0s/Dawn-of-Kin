@@ -9,8 +9,6 @@ param(
     [switch]$DebugNavigation,
     [switch]$DebugCollisions,
     [switch]$FailOnWarnings,
-    [Nullable[double]]$PostMoveWaitSec = $null,
-    [switch]$EnableTestPauseKey,
     [string[]]$ExtraArgs = @()
 )
 
@@ -37,29 +35,8 @@ if ($DebugNavigation) {
 if ($DebugCollisions) {
     $argsList += "--debug-collisions"
 }
-
-$userArgs = @()
-if ($null -ne $PostMoveWaitSec) {
-    if ([double]::IsNaN($PostMoveWaitSec) -or [double]::IsInfinity($PostMoveWaitSec) -or $PostMoveWaitSec -lt 0.0) {
-        throw "PostMoveWaitSec must be a finite number >= 0 (e.g. 3, 8, or 15)."
-    }
-    $waitStr = $PostMoveWaitSec.ToString([System.Globalization.CultureInfo]::InvariantCulture)
-    Write-Host "[Dawn of Kin] Experimental D-05 post-move wait: ${waitStr} s (MainScene default is 10.0 s)" -ForegroundColor Cyan
-    $userArgs += "--experimental-post-move-wait-sec=$waitStr"
-}
-if ($EnableTestPauseKey) {
-    Write-Host "[Dawn of Kin] B4 test pause hotkey enabled: press P to pause/resume simulation (HB-06)" -ForegroundColor Cyan
-    $userArgs += "--b4-test-pause-hotkey"
-}
-
 if ($ExtraArgs.Count -gt 0) {
     $argsList += $ExtraArgs
-}
-if ($userArgs.Count -gt 0) {
-    if (-not ($argsList -contains "--")) {
-        $argsList += "--"
-    }
-    $argsList += $userArgs
 }
 
 $res = Invoke-Godot -Arguments $argsList -FailOnWarnings:$FailOnWarnings

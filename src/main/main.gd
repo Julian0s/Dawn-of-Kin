@@ -58,47 +58,9 @@ var _pending_controlled_teardown: Dictionary = {}
 var _economy_admission_reason: String = ""
 var _d2_hud_root: D2HudRoot = null
 var _applying_experimental_wait: bool = false
-var _b4_test_pause_controller: D2SimulationPauseController = null
-var _b4_test_pause_hotkey_node: Node = null
-
-
-class _B4TestPauseHotkeyHandler extends Node:
-	var _pause_ctrl: D2SimulationPauseController = null
-	var _feedback: AutonomousGatherFeedback = null
-
-	func _init(pause_ctrl: D2SimulationPauseController, feedback: AutonomousGatherFeedback) -> void:
-		name = "B4TestPauseHotkeyHandler"
-		process_mode = Node.PROCESS_MODE_ALWAYS
-		set_process(false)
-		set_physics_process(false)
-		_pause_ctrl = pause_ctrl
-		_feedback = feedback
-
-	func _unhandled_input(event: InputEvent) -> void:
-		if _pause_ctrl == null or not is_instance_valid(_pause_ctrl):
-			return
-		if event is InputEventKey:
-			var key_ev: InputEventKey = event as InputEventKey
-			if key_ev.pressed and not key_ev.echo and key_ev.physical_keycode == KEY_P:
-				if _pause_ctrl.has_reason(D2SimulationPauseController.REASON_HUD_PAUSE):
-					_pause_ctrl.release_pause(D2SimulationPauseController.REASON_HUD_PAUSE)
-				else:
-					_pause_ctrl.request_pause(D2SimulationPauseController.REASON_HUD_PAUSE)
-				var now_paused: bool = _pause_ctrl.is_paused()
-				print("[R-03B HB-06] Simulation paused = %s (P key)" % str(now_paused))
-				if _feedback != null and is_instance_valid(_feedback):
-					if now_paused:
-						_feedback.show_message("Simulação pausada (pressione P para retomar — teste HB-06)")
-					else:
-						_feedback.show_message("Simulação retomada (teste HB-06)")
-				var vp: Viewport = get_viewport()
-				if vp != null:
-					vp.set_input_as_handled()
 
 
 func _ready() -> void:
-	_apply_experimental_cli_overrides()
-
 	if _test_map != null and _camera_rig != null:
 		_camera_rig.set_map_bounds(_test_map.get_map_bounds())
 
@@ -166,41 +128,6 @@ func _ready() -> void:
 			_ground_pile_manager,
 			_community_work_board
 		)
-	_setup_b4_test_pause_hotkey_if_requested()
-
-
-func _apply_experimental_cli_overrides() -> void:
-	for arg: String in OS.get_cmdline_user_args():
-		if arg.begins_with("--experimental-post-move-wait-sec="):
-			var raw_val: String = arg.substr("--experimental-post-move-wait-sec=".length()).strip_edges()
-			if raw_val.is_valid_float():
-				var parsed: float = float(raw_val)
-				var clamped: float = maxf(parsed, 0.0) if is_finite(parsed) else Unit.DEFAULT_EXPERIMENTAL_POST_MOVE_WAIT_SEC
-				_applying_experimental_wait = true
-				experimental_personal_post_move_wait_sec = clamped
-				_applying_experimental_wait = false
-				print("[R-03B D-05] experimental_personal_post_move_wait_sec = %.1f s (CLI)" % clamped)
-
-
-func _setup_b4_test_pause_hotkey_if_requested() -> void:
-	if use_d2_2_hud:
-		return
-	var requested: bool = false
-	for arg: String in OS.get_cmdline_user_args():
-		if arg == "--b4-test-pause-hotkey":
-			requested = true
-			break
-	if not requested:
-		return
-	if _b4_test_pause_controller == null:
-		_b4_test_pause_controller = D2SimulationPauseController.new()
-		_b4_test_pause_controller.name = "B4TestPauseController"
-		add_child(_b4_test_pause_controller)
-		_b4_test_pause_controller.configure(_camera_rig, _economy_clock)
-	if _b4_test_pause_hotkey_node == null:
-		_b4_test_pause_hotkey_node = _B4TestPauseHotkeyHandler.new(_b4_test_pause_controller, _autonomous_gather_feedback)
-		add_child(_b4_test_pause_hotkey_node)
-	print("[R-03B HB-06] B4 test pause hotkey enabled (P key -> cooperative D2SimulationPauseController)")
 
 
 func _on_units_root_child_entered(node: Node) -> void:
@@ -568,13 +495,6 @@ func _on_command_rejected(_pick: PickResult, reason: String) -> void:
 
 
 func _exit_tree() -> void:
-	if _b4_test_pause_hotkey_node != null and is_instance_valid(_b4_test_pause_hotkey_node):
-		_b4_test_pause_hotkey_node.queue_free()
-	_b4_test_pause_hotkey_node = null
-	if _b4_test_pause_controller != null and is_instance_valid(_b4_test_pause_controller):
-		_b4_test_pause_controller.unbind()
-		_b4_test_pause_controller.queue_free()
-	_b4_test_pause_controller = null
 	if _units_root != null and is_instance_valid(_units_root):
 		if _units_root.child_entered_tree.is_connected(_on_units_root_child_entered):
 			_units_root.child_entered_tree.disconnect(_on_units_root_child_entered)
